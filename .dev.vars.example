@@ -5,3 +5,5 @@ GEMINI_API_KEY=
 ANTHROPIC_API_KEY=
 ACCESS_TEAM_DOMAIN=
 ACCESS_AUD=
+# local dev only, never in production
+DEV_NO_AUTH=true
