@@ -39,7 +39,7 @@ describe('verifyAccessJwt', () => {
 })
 
 describe('API protection', () => {
-  const prod = { ...env, DEV_NO_AUTH: undefined }
+  const prod = { ...env, DEV_NO_AUTH: undefined, ACCESS_TEAM_DOMAIN: undefined, ACCESS_AUD: undefined }
 
   it('serves no data when login is not configured', async () => {
     expect((await app.request('/api/months/2026-11', {}, prod)).status).toBe(503)

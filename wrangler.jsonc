@@ -5,6 +5,10 @@
   "compatibility_date": "2026-08-15",
   "compatibility_flags": ["nodejs_compat"],
   "assets": { "not_found_handling": "single-page-application", "run_worker_first": ["/api/*", "/line/*"] },
+  "vars": {
+    "ACCESS_TEAM_DOMAIN": "https://wandering-meadow-08cb.cloudflareaccess.com",
+    "ACCESS_AUD": "a8899c4ffeae27fd6e679dcde8c68fe5d23a71cbc4717ab14a34f949651cfdb4"
+  },
   "d1_databases": [
     { "binding": "DB", "database_name": "souvenir-keeps", "database_id": "5174bc76-6a86-47cc-a4f5-d6b6643ea157", "migrations_dir": "migrations" }
   ],
