@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { MonthPnl } from '@/domain/pnl'
 
-const baht = (n: number) => n.toLocaleString('th-TH')
+const baht = (n: number) => (n + 0).toLocaleString('th-TH') // + 0 turns -0 into 0
 const signed = (n: number) => (n > 0 ? '+' : '') + baht(n)
 
 function thisMonth() {
@@ -21,6 +21,7 @@ export function App() {
       .catch((e) => setError(String(e)))
   }, [month])
 
+  const label = new Date(`${month}-01T00:00:00`).toLocaleDateString('th-TH', { month: 'long', year: 'numeric' })
   const summary: [string, number, boolean?][] = data
     ? [
         [`ยอดขายรวม (เปิด ${data.daily.openDays} วัน)`, data.sales],
@@ -35,70 +36,62 @@ export function App() {
     : []
 
   return (
-    <main className="mx-auto max-w-3xl p-6 text-slate-900">
-      <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold">Souvenir Keeps</h1>
-          <p className="text-slate-600">รายงานเดือน</p>
-        </div>
-        <label className="flex flex-col text-sm">
-          เดือน
-          <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="mt-1 rounded border border-slate-300 px-3 py-2 text-base" />
-        </label>
-      </header>
+    <div className="app">
+      <aside>
+        <div className="brand"><b>Souvenir Keeps</b><span>หลังบ้านร้าน · ยาง ภูเก็ต</span></div>
+        <nav><a href="/" className="on" aria-current="page">รายงานเดือน</a></nav>
+      </aside>
+      <main>
+        <header>
+          <div><p className="sub">สรุปกำไร/ขาดทุน</p><h1>{label}</h1></div>
+          <label className="sub">เลือกเดือน<br /><input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
+        </header>
 
-      {error && <p role="alert" className="rounded bg-red-50 p-4 text-red-800">{error}</p>}
-      {!data && !error && <p className="text-slate-500">กำลังโหลด...</p>}
+        {error && <p role="alert" className="alert">{error}</p>}
+        {!data && !error && <p className="sub">กำลังโหลด...</p>}
 
-      {data && (
-        <>
-          <section aria-labelledby="sum" className="mb-8">
-            <h2 id="sum" className="mb-2 text-lg font-semibold">สรุป</h2>
-            <table className="w-full">
-              <tbody>
-                {summary.map(([label, n, bold]) => (
-                  <tr key={label} className={`border-b border-slate-200 ${bold ? 'font-semibold' : ''}`}>
-                    <td className="py-2">{label}</td>
-                    <td className={`py-2 text-right tabular-nums ${bold && n < 0 ? 'text-red-700' : ''}`}>{baht(n)}</td>
-                  </tr>
+        {data && (
+          <>
+            <div className="grid">
+              <div className="card kpi hero"><p>กำไร/ขาดทุน</p><div className="big">{signed(data.profit)}</div></div>
+              <div className="card kpi"><p>ยอดขายรวม</p><div className="big">{baht(data.sales)}</div><p>เปิด {data.daily.openDays} วัน</p></div>
+              <div className="card kpi"><p>ก่อนหักค่าซื้อสินค้า</p><div className="big">{signed(data.beforePurchases)}</div></div>
+              <div className="card kpi"><p>วันที่ติดลบ</p><div className={`big ${data.daily.negativeDays ? 'neg' : ''}`}>{data.daily.negativeDays}</div><p>รวม {baht(data.daily.negativeSum)} บาท</p></div>
+            </div>
+
+            <div className="card">
+              <h2>สรุป</h2>
+              <table><tbody>
+                {summary.map(([text, n, bold]) => (
+                  <tr key={text} className={bold ? 'total' : ''}><td>{text}</td><td className={`r num ${bold && n < 0 ? 'neg' : ''}`}>{baht(n)}</td></tr>
                 ))}
-              </tbody>
-            </table>
-            <p className="mt-2 text-sm text-slate-600">ค่าซื้อสินค้านับตามเดือนที่จ่ายเงิน เดือนที่ซื้อของมาตุนเยอะจะดูกำไรน้อยกว่าความจริง ให้ดูยอดก่อนหักค่าซื้อสินค้าประกอบ</p>
-          </section>
+              </tbody></table>
+              <p className="note">ค่าซื้อสินค้านับตามเดือนที่จ่ายเงิน เดือนที่ซื้อของมาตุนเยอะจะดูกำไรน้อยกว่าความจริง ให้ดูยอดก่อนหักค่าซื้อสินค้าประกอบ</p>
+            </div>
 
-          <section aria-labelledby="daily">
-            <h2 id="daily" className="mb-2 text-lg font-semibold">ยอดขายรายวัน</h2>
-            {data.daily.rows.length === 0 ? (
-              <p className="text-slate-500">ยังไม่มีวันที่ยืนยันในเดือนนี้</p>
-            ) : (
-              <table className="w-full">
-                <thead>
-                  <tr className="border-b-2 border-slate-300 text-left text-sm text-slate-600">
-                    <th className="py-2">วันที่</th>
-                    <th className="py-2 text-right">ยอดขาย</th>
-                    <th className="py-2 text-right">ยอดขาย - ค่าจ้าง</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.daily.rows.map((r) => (
-                    <tr key={r.date} className="border-b border-slate-100">
-                      <td className="py-1.5">{Number(r.date.slice(8))}</td>
-                      <td className="py-1.5 text-right tabular-nums">{baht(r.sales)}</td>
-                      <td className={`py-1.5 text-right tabular-nums ${r.negative ? 'font-semibold text-red-700' : ''}`}>
-                        {signed(r.margin)}{r.negative && ' ติดลบ'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-            {data.daily.negativeDays > 0 && (
-              <p className="mt-2 text-sm">ติดลบ {data.daily.negativeDays} วัน รวม {baht(data.daily.negativeSum)} บาท</p>
-            )}
-          </section>
-        </>
-      )}
-    </main>
+            <div className="card">
+              <h2>ยอดขายรายวัน</h2>
+              {data.daily.rows.length === 0 ? (
+                <p className="sub">ยังไม่มีวันที่ยืนยันในเดือนนี้</p>
+              ) : (
+                <div className="scroll"><table>
+                  <thead><tr><th>วันที่</th><th className="r">ยอดขาย</th><th className="r">ยอดขาย - ค่าจ้าง</th></tr></thead>
+                  <tbody>
+                    {data.daily.rows.map((r) => (
+                      <tr key={r.date}>
+                        <td>{Number(r.date.slice(8))}</td>
+                        <td className="r num">{baht(r.sales)}</td>
+                        <td className={`r num ${r.negative ? 'neg' : 'pos'}`}>{signed(r.margin)}{r.negative && ' ติดลบ'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table></div>
+              )}
+              <p className="note">วันที่ไม่มีรายงาน = ร้านปิด ไม่คิดค่าจ้าง</p>
+            </div>
+          </>
+        )}
+      </main>
+    </div>
   )
 }
