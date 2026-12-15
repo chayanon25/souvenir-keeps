@@ -7,7 +7,7 @@ import { DEFAULT_RATE_SETTINGS, type RateSetting } from '../../domain/rates'
 import type { Db } from './client'
 import { categories, dailyReports, expenses, products, purchaseBills, rateSettings, saleLines } from './schema'
 
-const CATEGORY_NAMES: Record<(typeof CATEGORY_CODES)[number], string> = {
+export const CATEGORY_NAMES: Record<(typeof CATEGORY_CODES)[number], string> = {
   AN: 'Anklet',
   AS: 'Ashtray',
   BU: 'Bhada',
