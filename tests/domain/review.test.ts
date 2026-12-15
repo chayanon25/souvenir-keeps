@@ -19,5 +19,7 @@ describe('review rules', () => {
   it('confirms only when every line has a product', () => {
     expect(canConfirmDay([line(), line({ productId: null })])).toBe(false)
     expect(canConfirmDay([])).toBe(true)
+    expect(canConfirmDay([], 1200)).toBe(false)
+    expect(canConfirmDay([], 0)).toBe(true)
   })
 })

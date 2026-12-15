@@ -17,8 +17,8 @@ const months: ParsedMonth[] = [
     bills: [{ date: '2026-11-08', vendor: "P'Test's shop", total: 900, hasReceipt: true }],
   },
 ]
-const products = [{ code: 'BR-001', category: 'BR', nameTh: 'กำไล', nameEn: 'Bracelet', price: 100, supplierCode: 'FERN', oldCodes: null, active: true, note: null }]
-const suppliers = [{ code: 'FERN', name: 'Maker', type: 'self_made' as const, hasBill: false, note: null }]
+const products = [{ code: 'BR-001', category: 'BR', nameTh: 'กำไล', nameEn: 'Bracelet', price: 100, supplierCode: 'MAKER-1', oldCodes: null, active: true, note: null }]
+const suppliers = [{ code: 'MAKER-1', name: 'Maker', type: 'self_made' as const, hasBill: false, note: null }]
 
 async function run(sql: string) {
   const statements = sql.split(';\n').map((s) => s.trim()).filter(Boolean)
@@ -45,5 +45,23 @@ describe('historyToSql', () => {
     expect(pnl.sales).toBe(3040)
     expect(pnl.wages).toBe(800)
     expect(pnl.purchases).toBe(900)
+  })
+
+  it('converges to a corrected report and keeps identical bills', async () => {
+    const db = getDb(env.DB)
+    await seedBase(db)
+    await run(historyToSql(months, products, suppliers))
+    const fixed: ParsedMonth[] = [{
+      ...months[0]!,
+      days: [{ date: '2026-11-01', status: 'confirmed', sales: 3500 }, { date: '2026-11-02', status: 'closed', sales: 0 }, { date: '2026-11-03', status: 'closed', sales: 0 }],
+      bills: [{ date: '2026-11-08', vendor: 'A', total: 500, hasReceipt: false }, { date: '2026-11-08', vendor: 'A', total: 500, hasReceipt: false }],
+    }]
+    await run(historyToSql(fixed, products, suppliers))
+    await run(historyToSql(fixed, products, suppliers))
+    const pnl = monthlyPnl(await loadMonthInput(db, '2026-11'))
+    expect(pnl.sales).toBe(3500)
+    expect(pnl.wages).toBe(400)
+    expect(pnl.purchases).toBe(1000)
+    expect(await count('wage_entries')).toBe(1)
   })
 })

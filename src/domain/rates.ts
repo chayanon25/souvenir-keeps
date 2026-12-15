@@ -24,5 +24,9 @@ export function rateFor(settings: RateSetting[], kind: RateKind, month: string):
     (s) => s.kind === kind && s.effectiveFromMonth <= month && (s.months === null || s.months.includes(m)),
   )
   if (candidates.length === 0) throw new Error(`No ${kind} rate for ${month}`)
-  return candidates.reduce((a, b) => (b.effectiveFromMonth > a.effectiveFromMonth ? b : a)).amount
+  const latest = candidates.reduce((a, b) => (b.effectiveFromMonth > a.effectiveFromMonth ? b : a))
+  if (candidates.filter((c) => c.effectiveFromMonth === latest.effectiveFromMonth).length > 1) {
+    throw new Error(`Two ${kind} settings start ${latest.effectiveFromMonth} and both cover ${month}`)
+  }
+  return latest.amount
 }

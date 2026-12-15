@@ -69,10 +69,10 @@ describe('parseMonthlyReport', () => {
 describe('CSV parsers', () => {
   it('reads products with quoted commas and blank prices', () => {
     const csv = 'code,category,name_th,name_en,price,unit_cost,cost_status,cost_source,supplier_code,old_codes_2568,sold_sep2569,active,note\n' +
-      'BR-001,Bracelet,กำไล,"Rope, shell bracelet",100,,(ต้องยืนยัน),x,FERN,BL01,48,Y,note\n' +
+      'BR-001,Bracelet,กำไล,"Rope, shell bracelet",100,,(ต้องยืนยัน),x,MAKER-1,BL01,48,Y,note\n' +
       'MG-001,Magnet,แม่เหล็ก,Magnet,,,(ต้องยืนยัน),,,,0,N,\n'
     expect(parseProductsCsv(csv)).toEqual([
-      { code: 'BR-001', category: 'BR', nameTh: 'กำไล', nameEn: 'Rope, shell bracelet', price: 100, supplierCode: 'FERN', oldCodes: 'BL01', active: true, note: 'note' },
+      { code: 'BR-001', category: 'BR', nameTh: 'กำไล', nameEn: 'Rope, shell bracelet', price: 100, supplierCode: 'MAKER-1', oldCodes: 'BL01', active: true, note: 'note' },
       { code: 'MG-001', category: 'MG', nameTh: 'แม่เหล็ก', nameEn: 'Magnet', price: null, supplierCode: null, oldCodes: null, active: false, note: null },
     ])
   })
@@ -84,10 +84,10 @@ describe('CSV parsers', () => {
   })
 
   it('reads suppliers', () => {
-    const csv = 'supplier_code,name,type,has_bill,contact,note\nSP-01,Shop A,wholesale,Y,,n1\nFERN,Maker,self_made,N,,\n'
+    const csv = 'supplier_code,name,type,has_bill,contact,note\nSP-01,Shop A,wholesale,Y,,n1\nMAKER-1,Maker,self_made,N,,\n'
     expect(parseSuppliersCsv(csv)).toEqual([
       { code: 'SP-01', name: 'Shop A', type: 'wholesale', hasBill: true, note: 'n1' },
-      { code: 'FERN', name: 'Maker', type: 'self_made', hasBill: false, note: null },
+      { code: 'MAKER-1', name: 'Maker', type: 'self_made', hasBill: false, note: null },
     ])
   })
 })

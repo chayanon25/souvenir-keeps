@@ -25,7 +25,8 @@ export function totalsDifference(lines: ReviewLine[], writtenTotal: number | nul
   return lines.reduce((s, l) => s + lineTotal(l), 0) - writtenTotal
 }
 
-/** A day can be confirmed when every line has a product. No lines means nothing was sold. */
-export function canConfirmDay(lines: ReviewLine[]): boolean {
+/** A day can be confirmed when every line has a product. No lines means nothing was sold, which a written total above 0 contradicts. */
+export function canConfirmDay(lines: ReviewLine[], writtenTotal: number | null = null): boolean {
+  if (lines.length === 0 && writtenTotal !== null && writtenTotal > 0) return false
   return lines.every((l) => l.productId !== null)
 }

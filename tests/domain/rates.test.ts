@@ -22,6 +22,11 @@ describe('rateFor', () => {
     expect(rateFor(S, 'rent', '2028-03')).toBe(10000)
   })
 
+  it('refuses two settings for the same month and start date', () => {
+    const S: RateSetting[] = [...D, { kind: 'rent', amount: 12000, effectiveFromMonth: '2026-09', months: null }]
+    expect(() => rateFor(S, 'rent', '2026-11')).toThrow()
+  })
+
   it('throws when no rate applies', () => {
     expect(() => rateFor([], 'rent', '2026-11')).toThrow()
     expect(() => rateFor(D, 'rent', '2026-08')).toThrow()

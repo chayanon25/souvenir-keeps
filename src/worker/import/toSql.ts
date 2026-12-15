@@ -15,7 +15,8 @@ const q = (v: string | number | boolean | null): string => {
 const IMPORT_NOTE = 'นำเข้าจากรายงานเดือนเดิม'
 
 /**
- * Idempotent SQL for the owner's history: run it any number of times and the rows stay the same.
+ * SQL for the owner's history that converges: rerunning it after a report is corrected updates D1 to match.
+ * Only rows this import created (marked with IMPORT_NOTE) are replaced.
  * Each open day becomes one confirmed report with a single total line (no product), plus its wage entry.
  */
 export function historyToSql(months: ParsedMonth[], products: ImportProduct[], suppliers: ImportSupplier[], importedAt = 0): string {
@@ -31,21 +32,26 @@ export function historyToSql(months: ParsedMonth[], products: ImportProduct[], s
   for (const m of months) {
     const wage = rateFor(DEFAULT_RATE_SETTINGS, 'daily_wage', m.month)
     for (const d of m.days) {
-      const status = d.status === 'closed' ? 'closed' : 'confirmed'
-      out.push(
-        `INSERT OR IGNORE INTO daily_reports (business_date, status, closed_flag, written_total, confirmed_at, confirmed_by) VALUES (${q(d.date)}, ${q(status)}, ${q(d.status === 'closed')}, ${q(d.status === 'closed' ? null : d.sales)}, ${q(importedAt)}, 'import')`,
-      )
-      if (d.status === 'closed') continue
-      out.push(`INSERT OR IGNORE INTO wage_entries (business_date, amount) VALUES (${q(d.date)}, ${q(wage)})`)
-      if (d.sales === 0) continue
+      const closed = d.status === 'closed'
       const report = `(SELECT id FROM daily_reports WHERE business_date = ${q(d.date)})`
       out.push(
-        `INSERT INTO sale_lines (report, raw_text, qty, unit_price, line_total, payment_method, confidence_pct, resolved_by, needs_review) SELECT ${report}, ${q(IMPORT_NOTE)}, 1, ${q(d.sales)}, ${q(d.sales)}, 'cash', 100, 'owner', 0 WHERE NOT EXISTS (SELECT 1 FROM sale_lines WHERE report = ${report})`,
+        `INSERT INTO daily_reports (business_date, status, closed_flag, written_total, confirmed_at, confirmed_by) VALUES (${q(d.date)}, ${q(closed ? 'closed' : 'confirmed')}, ${q(closed)}, ${q(closed ? null : d.sales)}, ${q(importedAt)}, 'import') ON CONFLICT(business_date) DO UPDATE SET status = excluded.status, closed_flag = excluded.closed_flag, written_total = excluded.written_total`,
+      )
+      out.push(`DELETE FROM sale_lines WHERE raw_text = ${q(IMPORT_NOTE)} AND report = ${report}`)
+      if (closed) {
+        out.push(`DELETE FROM wage_entries WHERE business_date = ${q(d.date)}`)
+        continue
+      }
+      out.push(`INSERT INTO wage_entries (business_date, amount) VALUES (${q(d.date)}, ${q(wage)}) ON CONFLICT(business_date) DO UPDATE SET amount = excluded.amount`)
+      if (d.sales === 0) continue
+      out.push(
+        `INSERT INTO sale_lines (report, raw_text, qty, unit_price, line_total, payment_method, confidence_pct, resolved_by, needs_review) VALUES (${report}, ${q(IMPORT_NOTE)}, 1, ${q(d.sales)}, ${q(d.sales)}, 'cash', 100, 'owner', 0)`,
       )
     }
+    out.push(`DELETE FROM purchase_bills WHERE paid_month = ${q(m.month)} AND note = ${q(IMPORT_NOTE)}`)
     for (const b of m.bills) {
       out.push(
-        `INSERT INTO purchase_bills (bill_date, paid_month, vendor, total, has_receipt, status, note) SELECT ${q(b.date)}, ${q(m.month)}, ${q(b.vendor)}, ${q(b.total)}, ${q(b.hasReceipt)}, 'confirmed', ${q(IMPORT_NOTE)} WHERE NOT EXISTS (SELECT 1 FROM purchase_bills WHERE bill_date = ${q(b.date)} AND vendor = ${q(b.vendor)} AND total = ${q(b.total)})`,
+        `INSERT INTO purchase_bills (bill_date, paid_month, vendor, total, has_receipt, status, note) VALUES (${q(b.date)}, ${q(m.month)}, ${q(b.vendor)}, ${q(b.total)}, ${q(b.hasReceipt)}, 'confirmed', ${q(IMPORT_NOTE)})`,
       )
     }
   }
