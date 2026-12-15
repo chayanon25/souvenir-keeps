@@ -6,12 +6,12 @@ import { completenessOf } from '../domain/product'
 import { clashes, type RateKind } from '../domain/rates'
 import { and, desc, eq, min } from 'drizzle-orm'
 import { verifyAccessJwt } from './access'
-import { audit, body, isBaht, isDate, isId, isMoney, type AppEnv, type Env } from './http'
+import { audit, body, CLOSED_ERROR, isBaht, isDate, isId, isMoney, monthClosed, type AppEnv, type Env } from './http'
 import { review } from './review'
 import { handleEvents, lineApi, verifySignature, type LineEvent } from './line'
 import { readerFor, readReport, retryReads } from './ai'
 import { getDb } from './db/client'
-import { auditLog, categories, dailyReports, expenses, products, purchaseBills, rateSettings, saleLines, suppliers } from './db/schema'
+import { auditLog, categories, monthClosings, dailyReports, expenses, products, purchaseBills, rateSettings, saleLines, suppliers } from './db/schema'
 import { loadMonthInput } from './db/seed'
 import { WEB_NOTE } from './import/toSql'
 
@@ -72,15 +72,41 @@ export const app = new Hono<AppEnv>()
   .get('/api/months/:month', async (c) => {
     const month = c.req.param('month')
     if (!MONTH_RE.test(month)) return c.json({ error: 'month must be YYYY-MM' }, 400)
-    const input = await loadMonthInput(getDb(c.env.DB), month)
+    const db = getDb(c.env.DB)
+    const input = await loadMonthInput(db, month)
     try {
-      return c.json(monthlyPnl(input))
+      return c.json({ ...monthlyPnl(input), closed: await monthClosed(db, month) })
     } catch {
       // rateFor throws for months before any rate exists; DB errors above stay 500 and are not echoed
       return c.json({ error: `ยังไม่มีอัตราค่าเช่า/ค่าจ้างสำหรับเดือน ${month}` }, 400)
     }
   })
 
+  .post('/api/months/:month/close', async (c) => {
+    const month = c.req.param('month')
+    if (!MONTH_RE.test(month)) return c.json({ error: 'month must be YYYY-MM' }, 400)
+    const db = getDb(c.env.DB)
+    let snapshot
+    try {
+      snapshot = monthlyPnl(await loadMonthInput(db, month))
+    } catch {
+      return c.json({ error: `ยังไม่มีอัตราค่าเช่า/ค่าจ้างสำหรับเดือน ${month}` }, 400)
+    }
+    const set = { closedAt: Date.now(), reopenedAt: null, reopenReason: null, snapshot: snapshot as unknown as Record<string, unknown> }
+    await db.insert(monthClosings).values({ month, ...set }).onConflictDoUpdate({ target: monthClosings.month, set })
+    await audit(db, c.get('email'), 'month_closings', month, 'confirm', null, { profit: snapshot.profit })
+    return c.json({ ok: true })
+  })
+  .post('/api/months/:month/reopen', async (c) => {
+    const month = c.req.param('month')
+    const { reason } = await body(c)
+    if (typeof reason !== 'string' || !reason.trim()) return c.json({ error: 'ต้องบอกเหตุผลที่เปิดเดือน' }, 400)
+    const db = getDb(c.env.DB)
+    if (!(await monthClosed(db, month))) return c.json({ error: 'เดือนนี้ยังไม่ได้ปิด' }, 409)
+    await db.update(monthClosings).set({ reopenedAt: Date.now(), reopenReason: reason.trim() }).where(eq(monthClosings.month, month))
+    await audit(db, c.get('email'), 'month_closings', month, 'reopen', null, { reason: reason.trim() })
+    return c.json({ ok: true })
+  })
   .get('/api/months/:month/entries', async (c) => {
     const month = c.req.param('month')
     if (!MONTH_RE.test(month)) return c.json({ error: 'month must be YYYY-MM' }, 400)
@@ -97,6 +123,7 @@ export const app = new Hono<AppEnv>()
     const { sales } = await body(c)
     if (!isDate(date) || !isBaht(sales)) return c.json({ error: 'ต้องเป็นวันที่จริงและยอดเป็นจำนวนเต็มบาท 0 ขึ้นไป' }, 400)
     const db = getDb(c.env.DB)
+    if (await monthClosed(db, date.slice(0, 7))) return c.json({ error: CLOSED_ERROR }, 409)
     const [old] = await db.select({ total: dailyReports.writtenTotal }).from(dailyReports).where(eq(dailyReports.businessDate, date))
     const [report] = await db
       .insert(dailyReports)
@@ -115,6 +142,7 @@ export const app = new Hono<AppEnv>()
     const date = c.req.param('date')
     if (!isDate(date)) return c.json({ error: 'bad date' }, 400)
     const db = getDb(c.env.DB)
+    if (await monthClosed(db, date.slice(0, 7))) return c.json({ error: CLOSED_ERROR }, 409)
     const [report] = await db.select({ id: dailyReports.id, total: dailyReports.writtenTotal }).from(dailyReports).where(eq(dailyReports.businessDate, date))
     if (report) {
       await db.batch([db.delete(saleLines).where(eq(saleLines.report, report.id)), db.delete(dailyReports).where(eq(dailyReports.id, report.id))])
@@ -126,6 +154,7 @@ export const app = new Hono<AppEnv>()
     const { date, vendor, total, hasReceipt } = await body(c)
     if (!isDate(date) || typeof vendor !== 'string' || !vendor.trim() || !isBaht(total)) return c.json({ error: 'ต้องมีวันที่ ร้าน และยอดเป็นจำนวนเต็มบาท' }, 400)
     const db = getDb(c.env.DB)
+    if (await monthClosed(db, date.slice(0, 7))) return c.json({ error: CLOSED_ERROR }, 409)
     const values = { billDate: date, paidMonth: date.slice(0, 7), vendor: vendor.trim(), total, hasReceipt: hasReceipt !== false, status: 'confirmed' as const }
     const [row] = await db.insert(purchaseBills).values(values).returning({ id: purchaseBills.id })
     await audit(db, c.get('email'), 'purchase_bills', row!.id, 'insert', null, values)
@@ -135,6 +164,8 @@ export const app = new Hono<AppEnv>()
     const id = c.req.param('id')
     if (!isId(id)) return c.json({ error: 'bad id' }, 400)
     const db = getDb(c.env.DB)
+    const [bill] = await db.select({ month: purchaseBills.paidMonth }).from(purchaseBills).where(eq(purchaseBills.id, Number(id)))
+    if (bill && (await monthClosed(db, bill.month))) return c.json({ error: CLOSED_ERROR }, 409)
     const [gone] = await db.delete(purchaseBills).where(eq(purchaseBills.id, Number(id))).returning()
     if (gone) await audit(db, c.get('email'), 'purchase_bills', id, 'delete', gone, null)
     return c.json({ ok: true })
@@ -143,6 +174,7 @@ export const app = new Hono<AppEnv>()
     const { date, amount, note } = await body(c)
     if (!isDate(date) || !isBaht(amount)) return c.json({ error: 'ต้องมีวันที่และยอดเป็นจำนวนเต็มบาท' }, 400)
     const db = getDb(c.env.DB)
+    if (await monthClosed(db, date.slice(0, 7))) return c.json({ error: CLOSED_ERROR }, 409)
     const values = { month: date.slice(0, 7), date, category: 'other' as const, amount, note: typeof note === 'string' && note.trim() ? note.trim() : null }
     const [row] = await db.insert(expenses).values(values).returning({ id: expenses.id })
     await audit(db, c.get('email'), 'expenses', row!.id, 'insert', null, values)
@@ -152,6 +184,8 @@ export const app = new Hono<AppEnv>()
     const id = c.req.param('id')
     if (!isId(id)) return c.json({ error: 'bad id' }, 400)
     const db = getDb(c.env.DB)
+    const [exp] = await db.select({ month: expenses.month }).from(expenses).where(eq(expenses.id, Number(id)))
+    if (exp && (await monthClosed(db, exp.month))) return c.json({ error: CLOSED_ERROR }, 409)
     const [gone] = await db.delete(expenses).where(and(eq(expenses.id, Number(id)), eq(expenses.category, 'other'))).returning()
     if (gone) await audit(db, c.get('email'), 'expenses', id, 'delete', gone, null)
     return c.json({ ok: true })

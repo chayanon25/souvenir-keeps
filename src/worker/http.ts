@@ -1,5 +1,6 @@
 import type { Db } from './db/client'
-import { auditLog } from './db/schema'
+import { and, eq, isNull } from 'drizzle-orm'
+import { auditLog, monthClosings } from './db/schema'
 
 export type Env = {
   DB: D1Database
@@ -34,3 +35,10 @@ export async function audit(db: Db, by: string, tableName: string, rowId: string
   await db.insert(auditLog).values({ tableName, rowId: String(rowId), action, before: before ?? null, after: after ?? null, by, at: Date.now() })
 }
 
+
+/** A closed month is locked: nothing that changes its figures may be written until the owner reopens it with a reason. */
+export async function monthClosed(db: Db, month: string): Promise<boolean> {
+  return (await db.select({ id: monthClosings.id }).from(monthClosings).where(and(eq(monthClosings.month, month), isNull(monthClosings.reopenedAt)))).length > 0
+}
+
+export const CLOSED_ERROR = 'เดือนนี้ปิดแล้ว ต้องเปิดเดือนก่อนแก้'

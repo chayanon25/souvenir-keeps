@@ -6,8 +6,8 @@ type Staff = { id: number; lineUserId: string; name: string; active: boolean }
 type Audit = { id: number; tableName: string; rowId: string; action: string; before: unknown; after: unknown; by: string; at: number }
 
 const KIND = { rent: 'ค่าเช่า (บาท/เดือน)', daily_wage: 'ค่าจ้าง (บาท/วัน)', card_fee_pct: 'ค่าธรรมเนียมบัตร (%)' }
-const TABLE = { daily_reports: 'ยอดขายรายวัน', purchase_bills: 'บิลซื้อ', expenses: 'ค่าใช้จ่าย', products: 'สินค้า', rate_settings: 'อัตรา', staff: 'พนักงาน', sale_lines: 'รายการขาย' } as Record<string, string>
-const ACTION = { insert: 'เพิ่ม', update: 'แก้', delete: 'ลบ' } as Record<string, string>
+const TABLE = { daily_reports: 'ยอดขายรายวัน', purchase_bills: 'บิลซื้อ', expenses: 'ค่าใช้จ่าย', products: 'สินค้า', rate_settings: 'อัตรา', staff: 'พนักงาน', month_closings: 'ปิดเดือน', sale_lines: 'รายการขาย' } as Record<string, string>
+const ACTION = { insert: 'เพิ่ม', update: 'แก้', delete: 'ลบ', confirm: 'ยืนยัน/ปิด', reopen: 'เปิดใหม่' } as Record<string, string>
 const MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
 
 const monthsText = (m: number[] | null) => (m === null ? 'ทุกเดือน' : m.map((n) => MONTHS[n - 1]).join(' '))

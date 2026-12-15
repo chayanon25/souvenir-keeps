@@ -4,7 +4,7 @@ import { canConfirmDay, totalsDifference } from '../domain/review'
 import { readerFor, readReport } from './ai'
 import { getDb } from './db/client'
 import { dailyReports, images, products, reportMessages, saleLines, staff } from './db/schema'
-import { audit, body, isBaht, isId, type AppEnv } from './http'
+import { audit, body, CLOSED_ERROR, isBaht, isId, monthClosed, type AppEnv } from './http'
 
 const WAITING = ['received', 'parsed', 'parse_failed', 'pending_review'] as const
 const PAYMENTS = ['cash', 'transfer', 'card'] as const
@@ -87,6 +87,7 @@ export const review = new Hono<AppEnv>()
     const [report] = await db.select().from(dailyReports).where(eq(dailyReports.id, Number(id)))
     if (!report) return c.json({ error: 'ไม่พบรายงาน' }, 404)
     if (!(WAITING as readonly string[]).includes(report.status)) return c.json({ error: 'วันนี้ยืนยันหรือปิดไปแล้ว' }, 409)
+    if (await monthClosed(db, report.businessDate.slice(0, 7))) return c.json({ error: CLOSED_ERROR }, 409)
     const lines = reviewLines(await db.select().from(saleLines).where(eq(saleLines.report, report.id)))
     if (!canConfirmDay(lines, report.writtenTotal)) return c.json({ error: 'ยังมีรายการที่ไม่มีรหัสสินค้า' }, 409)
     const difference = totalsDifference(lines, report.writtenTotal)
@@ -102,6 +103,7 @@ export const review = new Hono<AppEnv>()
     const db = getDb(c.env.DB)
     const [report] = await db.select().from(dailyReports).where(eq(dailyReports.id, Number(id)))
     if (!report || !(WAITING as readonly string[]).includes(report.status)) return c.json({ error: 'ไม่พบรายงานที่รอตรวจ' }, 404)
+    if (await monthClosed(db, report.businessDate.slice(0, 7))) return c.json({ error: CLOSED_ERROR }, 409)
     await db.update(dailyReports).set({ status: 'closed', closedFlag: true, confirmedAt: Date.now(), confirmedBy: c.get('email') }).where(eq(dailyReports.id, report.id))
     await audit(db, c.get('email'), 'daily_reports', report.businessDate, 'update', { status: report.status }, { status: 'closed' })
     return c.json({ ok: true })

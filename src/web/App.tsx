@@ -112,7 +112,7 @@ async function exportCsv(data: MonthPnl, summary: [string, number, boolean?][]) 
 }
 
 function MonthReport({ month, setMonth }: { month: string; setMonth: (m: string) => void }) {
-  const [data, setData] = useState<MonthPnl | null>(null)
+  const [data, setData] = useState<(MonthPnl & { closed: boolean }) | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
 
@@ -139,14 +139,20 @@ function MonthReport({ month, setMonth }: { month: string; setMonth: (m: string)
       ]
     : []
 
+  const toggleClose = (path: string, body?: unknown) =>
+    call('POST', path, body).then(() => setVersion((v) => v + 1), (e) => setError(e instanceof Error ? e.message : String(e)))
+
   return (
       <>
         <header>
-          <div><p className="sub">สรุปกำไร/ขาดทุน</p><h1>{label}</h1></div>
+          <div><p className="sub">สรุปกำไร/ขาดทุน{data?.closed ? ' · ปิดเดือนแล้ว' : ''}</p><h1>{label}</h1></div>
           <div className="tools">
             <label className="sub">เลือกเดือน<br /><input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
             {data && <button className="secondary" onClick={() => print()}>PDF / พิมพ์</button>}
             {data && <button className="secondary" onClick={() => exportCsv(data, summary)}>Excel (CSV)</button>}
+            {data && (data.closed
+              ? <button className="secondary" onClick={() => { const reason = prompt('เหตุผลที่เปิดเดือนเพื่อแก้'); if (reason) toggleClose(`/api/months/${month}/reopen`, { reason }) }}>เปิดเดือนเพื่อแก้</button>
+              : <button onClick={() => confirm(`ปิดเดือน ${label}? หลังปิดจะแก้ยอดเดือนนี้ไม่ได้จนกว่าจะเปิดใหม่`) && toggleClose(`/api/months/${month}/close`)}>ปิดเดือน</button>)}
           </div>
         </header>
 
@@ -195,7 +201,7 @@ function MonthReport({ month, setMonth }: { month: string; setMonth: (m: string)
             </div>
           </>
         )}
-        {(data || error) && <EntryForms month={month} version={version} onChange={() => setVersion((v) => v + 1)} />}
+        {(data || error) && !data?.closed && <EntryForms month={month} version={version} onChange={() => setVersion((v) => v + 1)} />}
       </>
   )
 }

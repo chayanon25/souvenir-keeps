@@ -89,3 +89,19 @@ describe('staff', () => {
     expect((await send('PATCH', '/api/staff/U-none', { active: true })).status).toBe(404)
   })
 })
+
+describe('month closing', () => {
+  it('locks a closed month until the owner reopens it with a reason', async () => {
+    await seedBase(getDb(env.DB))
+    expect((await send('PUT', '/api/days/2026-11-03', { sales: 500 })).status).toBe(200)
+    expect((await send('POST', '/api/months/2026-11/close')).status).toBe(200)
+    expect(await (await send('GET', '/api/months/2026-11')).json()).toMatchObject({ closed: true })
+    expect((await send('PUT', '/api/days/2026-11-03', { sales: 600 })).status).toBe(409)
+    expect((await send('POST', '/api/bills', { date: '2026-11-04', vendor: 'x', total: 10 })).status).toBe(409)
+    expect((await send('POST', '/api/expenses', { date: '2026-11-04', amount: 10 })).status).toBe(409)
+    expect((await send('POST', '/api/months/2026-11/reopen', {})).status).toBe(400)
+    expect((await send('POST', '/api/months/2026-11/reopen', { reason: 'ยอดวันที่ 3 ผิด' })).status).toBe(200)
+    expect((await send('PUT', '/api/days/2026-11-03', { sales: 600 })).status).toBe(200)
+    expect((await send('POST', '/api/months/2026-11/reopen', { reason: 'again' })).status).toBe(409)
+  })
+})
