@@ -6,6 +6,7 @@ import { completenessOf } from '../domain/product'
 import { clashes, type RateKind } from '../domain/rates'
 import { and, desc, eq, inArray, min } from 'drizzle-orm'
 import { verifyAccessJwt } from './access'
+import { handleEvents, lineApi, verifySignature, type LineEvent } from './line'
 import { getDb } from './db/client'
 import { auditLog, categories, dailyReports, expenses, products, purchaseBills, rateSettings, saleLines, suppliers } from './db/schema'
 import type { Db } from './db/client'
@@ -19,6 +20,9 @@ export type Env = {
   /** https://<team>.cloudflareaccess.com */
   ACCESS_TEAM_DOMAIN?: string
   ACCESS_AUD?: string
+  /** Worker secrets (wrangler secret put); the webhook answers 503 until both are set */
+  LINE_CHANNEL_SECRET?: string
+  LINE_CHANNEL_TOKEN?: string
   /** Local dev and tests only (.dev.vars); never set in production */
   DEV_NO_AUTH?: string
 }
@@ -51,6 +55,16 @@ function monthsBetween(from: string, to: string): string[] {
 
 const app = new Hono<{ Bindings: Env; Variables: { email: string } }>()
   .get('/api/health', (c) => c.json({ ok: true, name: appName() }))
+  // Outside /api/*: LINE cannot log in through Access, so the signature is the check here
+  .post('/line/webhook', async (c) => {
+    const { LINE_CHANNEL_SECRET: secret, LINE_CHANNEL_TOKEN: token } = c.env
+    if (!secret || !token) return c.json({ error: 'LINE is not configured' }, 503)
+    const raw = await c.req.text()
+    if (!(await verifySignature(secret, raw, c.req.header('x-line-signature')))) return c.json({ error: 'bad signature' }, 401)
+    const events = ((JSON.parse(raw) as { events?: LineEvent[] }).events ?? [])
+    await handleEvents({ db: getDb(c.env.DB), images: c.env.IMAGES, line: lineApi(token) }, events)
+    return c.json({ ok: true })
+  })
   .use('/api/*', async (c, next) => {
     if (c.env.DEV_NO_AUTH === 'true') {
       c.set('email', 'dev')

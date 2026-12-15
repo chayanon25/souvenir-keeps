@@ -108,6 +108,8 @@ export const reportMessages = sqliteTable('report_messages', {
   id: id(),
   report: integer('report').notNull().references(() => dailyReports.id),
   lineMessageId: text('line_message_id').notNull().unique(),
+  /** LINE user id of whoever sent it; messages from people not yet approved are kept but not read */
+  sender: text('sender'),
   type: text('type', { enum: ['text', 'image'] }).notNull(),
   text: text('text'),
   imageId: integer('image_id').references(() => images.id),

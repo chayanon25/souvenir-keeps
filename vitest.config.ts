@@ -19,7 +19,7 @@ export default defineConfig({
         plugins: [
           cloudflareTest({
             wrangler: { configPath: './wrangler.jsonc' },
-            miniflare: { bindings: { TEST_MIGRATIONS: migrations, DEV_NO_AUTH: 'true' } },
+            miniflare: { bindings: { TEST_MIGRATIONS: migrations, DEV_NO_AUTH: 'true', LINE_CHANNEL_SECRET: 'test-secret', LINE_CHANNEL_TOKEN: 'test-token' } },
           }),
         ],
         test: { name: 'worker', include: ['tests/worker/**/*.test.ts'], setupFiles: ['./tests/worker/apply-migrations.ts'] },
