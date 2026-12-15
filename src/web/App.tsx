@@ -4,6 +4,7 @@ import { baht, call, signed } from './lib'
 import { download, toCsv, type Cell } from './csv'
 import { Products } from './Products'
 import { Settings } from './Settings'
+import { Today } from './Today'
 
 
 function thisMonth() {
@@ -219,9 +220,9 @@ function Overview() {
 
   return (
     <>
-      <header><div><p className="sub">ภาพรวมร้าน</p><h1>กำไรรายเดือน</h1></div></header>
+      <h2 className="section">ภาพรวมทุกเดือน</h2>
       <div className="grid">
-        <div className="card kpi hero"><p>กำไรรวม {months.length} เดือน</p><div className="big">{signed(total)}</div></div>
+        <div className="card kpi"><p>กำไรรวม {months.length} เดือน</p><div className="big">{signed(total)}</div></div>
         <div className="card kpi"><p>เดือนที่กำไรสูงสุด</p><div className="big">{best ? monthName(best.month) : '-'}</div><p>{best ? signed(best.profit) : ''}</p></div>
         <div className="card kpi"><p>ยอดขายรวม</p><div className="big">{baht(months.reduce((s, m) => s + m.sales, 0))}</div></div>
       </div>
@@ -253,14 +254,24 @@ function useHash() {
 }
 
 const PAGES = [
-  { hash: '#/', label: 'ภาพรวม', match: (h: string) => h === '' || h === '#/' },
+  { hash: '#/', label: 'วันนี้', match: (h: string) => h === '' || h === '#/' },
   { hash: '#/month', label: 'รายงานเดือน', match: (h: string) => h.startsWith('#/month') },
   { hash: '#/products', label: 'สินค้า', match: (h: string) => h === '#/products' },
   { hash: '#/settings', label: 'ตั้งค่า', match: (h: string) => h === '#/settings' },
 ]
 
+function useTheme() {
+  const [dark, setDark] = useState(() => localStorage.getItem('theme') === 'dark')
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark)
+    localStorage.setItem('theme', dark ? 'dark' : 'light')
+  }, [dark])
+  return [dark, () => setDark((d) => !d)] as const
+}
+
 export function App() {
   const hash = useHash()
+  const [dark, toggleTheme] = useTheme()
   const month = /^#\/month\/(\d{4}-\d{2})$/.exec(hash)?.[1]
   const page = PAGES.find((p) => p.match(hash))?.hash ?? '#/'
   return (
@@ -273,12 +284,13 @@ export function App() {
             return <a key={p.hash} href={p.hash === '#/month' ? `#/month/${month ?? thisMonth()}` : p.hash} className={on ? 'on' : ''} aria-current={on ? 'page' : undefined}>{p.label}</a>
           })}
         </nav>
+        <button className="theme" onClick={toggleTheme} aria-pressed={dark}>{dark ? 'ธีมสว่าง' : 'ธีมมืด'}</button>
       </aside>
       <main>
         {page === '#/month' && <MonthReport month={month ?? thisMonth()} setMonth={(m) => (location.hash = `#/month/${m}`)} />}
         {page === '#/products' && <Products />}
         {page === '#/settings' && <Settings />}
-        {page === '#/' && <Overview />}
+        {page === '#/' && <Today><Overview /></Today>}
       </main>
     </div>
   )

@@ -20,3 +20,9 @@ export function daysInMonth(month: string): string[] {
   const count = new Date(Date.UTC(year, monthNumber(month), 0)).getUTCDate()
   return Array.from({ length: count }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`)
 }
+
+/** Days of the month up to today with no sales entered: either the shop was closed or nobody has typed them in yet. */
+export function missingDays(month: string, entered: string[], today: string): string[] {
+  const have = new Set(entered)
+  return daysInMonth(month).filter((d) => d <= today && !have.has(d))
+}
