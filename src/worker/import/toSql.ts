@@ -12,7 +12,7 @@ const q = (v: string | number | boolean | null): string => {
   return `'${v.replace(/'/g, "''")}'`
 }
 
-const IMPORT_NOTE = 'นำเข้าจากรายงานเดือนเดิม'
+export const IMPORT_NOTE = 'นำเข้าจากรายงานเดือนเดิม'
 
 /**
  * SQL for the owner's history that converges: rerunning it after a report is corrected updates D1 to match.
