@@ -1,0 +1,79 @@
+import { env } from 'cloudflare:workers'
+import { SELF } from 'cloudflare:test'
+import { describe, expect, it } from 'vitest'
+import { getDb } from '@/worker/db/client'
+import { seedBase } from '@/worker/db/seed'
+
+const send = (method: string, path: string, body?: unknown) =>
+  SELF.fetch(`https://x${path}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+
+type Product = { id: number; code: string; name: string; price: number | null; completeness: string; aliases: string[] }
+
+describe('products', () => {
+  it('adds a product with only category and name, giving the next free code', async () => {
+    await seedBase(getDb(env.DB))
+    const a = await (await send('POST', '/api/products', { category: 'BR', name: 'กำไลหิน' })).json<Product>()
+    const b = await (await send('POST', '/api/products', { category: 'BR', name: 'กำไลเชือก', price: 50 })).json<Product>()
+    expect([a.code, b.code]).toEqual(['BR-001', 'BR-002'])
+    expect(a.completeness).toBe('minimal')
+    expect(b.completeness).toBe('partial')
+    const list = await (await SELF.fetch('https://x/api/products')).json<{ products: Product[]; categories: { code: string }[] }>()
+    expect(list.products.map((p) => p.code)).toEqual(['BR-001', 'BR-002'])
+    expect(list.categories.length).toBe(14)
+  })
+
+  it('edits a product and recomputes completeness, never changing the code', async () => {
+    await seedBase(getDb(env.DB))
+    const a = await (await send('POST', '/api/products', { category: 'MG', name: 'แม่เหล็ก' })).json<Product>()
+    const res = await send('PATCH', `/api/products/${a.id}`, { price: 100, unitCost: 40, supplier: null, aliases: ['แม่เหล็กช้าง'], code: 'MG-999' })
+    const p = await res.json<Product>()
+    expect(p.code).toBe('MG-001')
+    expect(p.price).toBe(100)
+    expect(p.aliases).toEqual(['แม่เหล็กช้าง'])
+    expect(p.completeness).toBe('partial')
+  })
+
+  it('rejects a missing name, unknown category, bad price, or unknown product', async () => {
+    await seedBase(getDb(env.DB))
+    expect((await send('POST', '/api/products', { category: 'BR', name: ' ' })).status).toBe(400)
+    expect((await send('POST', '/api/products', { category: 'ZZ', name: 'x' })).status).toBe(400)
+    expect((await send('POST', '/api/products', { category: 'BR', name: 'x', price: -5 })).status).toBe(400)
+    expect((await send('PATCH', '/api/products/9999', { price: 5 })).status).toBe(404)
+  })
+})
+
+describe('rate settings', () => {
+  it('adds a new rate that changes the monthly P&L, and refuses a clashing one', async () => {
+    await seedBase(getDb(env.DB))
+    expect((await send('POST', '/api/rates', { kind: 'daily_wage', amount: 450, effectiveFromMonth: '2027-01', months: null })).status).toBe(200)
+    expect((await send('POST', '/api/rates', { kind: 'daily_wage', amount: 500, effectiveFromMonth: '2027-01', months: [1] })).status).toBe(409)
+    await send('PUT', '/api/days/2027-01-02', { sales: 1000 })
+    const m = await (await SELF.fetch('https://x/api/months/2027-01')).json<{ wages: number }>()
+    expect(m.wages).toBe(450)
+    const rates = await (await SELF.fetch('https://x/api/rates')).json<{ id: number; amount: number }[]>()
+    const added = rates.find((r) => r.amount === 450)!
+    expect((await send('DELETE', `/api/rates/${added.id}`)).status).toBe(200)
+    expect(((await (await SELF.fetch('https://x/api/months/2027-01')).json()) as { wages: number }).wages).toBe(400)
+  })
+
+  it('rejects bad rate input', async () => {
+    await seedBase(getDb(env.DB))
+    expect((await send('POST', '/api/rates', { kind: 'bonus', amount: 1, effectiveFromMonth: '2027-01', months: null })).status).toBe(400)
+    expect((await send('POST', '/api/rates', { kind: 'rent', amount: 1, effectiveFromMonth: '2027-13', months: null })).status).toBe(400)
+    expect((await send('POST', '/api/rates', { kind: 'rent', amount: 1, effectiveFromMonth: '2027-01', months: [0, 13] })).status).toBe(400)
+    expect((await send('POST', '/api/rates', { kind: 'card_fee_pct', amount: 101, effectiveFromMonth: '2027-01', months: null })).status).toBe(400)
+  })
+})
+
+describe('audit log', () => {
+  it('records adds, edits and deletes with before and after', async () => {
+    await seedBase(getDb(env.DB))
+    await send('PUT', '/api/days/2026-12-03', { sales: 1200 })
+    await send('PUT', '/api/days/2026-12-03', { sales: 900 })
+    const bill = await (await send('POST', '/api/bills', { date: '2026-12-05', vendor: 'A', total: 100 })).json<{ id: number }>()
+    await send('DELETE', `/api/bills/${bill.id}`)
+    const log = await (await SELF.fetch('https://x/api/audit')).json<{ tableName: string; action: string; before: unknown; after: unknown; by: string }[]>()
+    expect(log.slice(0, 4).map((e) => `${e.tableName}:${e.action}`)).toEqual(['purchase_bills:delete', 'purchase_bills:insert', 'daily_reports:update', 'daily_reports:insert'])
+    expect(log[2]).toMatchObject({ before: { sales: 1200 }, after: { sales: 900 }, by: 'dev' })
+  })
+})
