@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm'
 import { getDb } from '@/worker/db/client'
 import { seedBase } from '@/worker/db/seed'
 import { dailyReports, products, reportMessages, saleLines, staff } from '@/worker/db/schema'
-import { readReport, type SalesReader } from '@/worker/ai'
+import { readReport, retryReads, type SalesReader } from '@/worker/ai'
 
 const reader = (reply: unknown): SalesReader & { calls: number } => {
   const r = { name: 'fake', calls: 0, read: async () => { r.calls++; if (reply instanceof Error) throw reply; return reply } }
@@ -56,5 +56,22 @@ describe('readReport', () => {
     await SELF.fetch('https://x/api/days/2026-12-23', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sales: 500 }) })
     const m = await (await SELF.fetch('https://x/api/months/2026-12')).json<{ daily: { rows: { date: string; sales: number }[] } }>()
     expect(m.daily.rows.find((r) => r.date === '2026-12-23')?.sales).toBe(500)
+  })
+})
+
+describe('retryReads', () => {
+  it('re-reads failed days but gives up after 3 attempts', async () => {
+    const { db, id } = await dayWithMessage('2026-12-24')
+    await db.update(dailyReports).set({ status: 'parse_failed', parseAttempts: 1 }).where(eq(dailyReports.id, id))
+    const ok = { written_total: null, lines: [] }
+    expect(await retryReads({ db, images: env.IMAGES, reader: reader(ok) })).toBeGreaterThanOrEqual(1)
+    const [r] = await db.select().from(dailyReports).where(eq(dailyReports.id, id))
+    expect(r!.status).toBe('pending_review')
+
+    await db.update(dailyReports).set({ status: 'parse_failed', parseAttempts: 3 }).where(eq(dailyReports.id, id))
+    const spy = reader(ok)
+    await retryReads({ db, images: env.IMAGES, reader: spy })
+    const [r2] = await db.select().from(dailyReports).where(eq(dailyReports.id, id))
+    expect(r2!.status).toBe('parse_failed')
   })
 })

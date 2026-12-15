@@ -1,4 +1,4 @@
-import { and, eq, notInArray } from 'drizzle-orm'
+import { and, eq, inArray, lt, notInArray } from 'drizzle-orm'
 import { parseAiReport, toSaleLines } from '../domain/aiRead'
 import type { Db } from './db/client'
 import type { Env } from './http'
@@ -106,4 +106,16 @@ export async function readReport(deps: { db: Db; images: R2Bucket; reader: Sales
 
 export function readerFor(env: Env): SalesReader | null {
   return env.GEMINI_API_KEY ? geminiReader(env.GEMINI_API_KEY, env.GEMINI_MODEL ?? 'gemini-3.8-flash') : null
+}
+
+const MAX_ATTEMPTS = 3
+
+/** Cron: reads days that never got read or failed, until each has had MAX_ATTEMPTS tries. Returns how many it tried. */
+export async function retryReads(deps: { db: Db; images: R2Bucket; reader: SalesReader }): Promise<number> {
+  const due = await deps.db
+    .select({ id: dailyReports.id })
+    .from(dailyReports)
+    .where(and(inArray(dailyReports.status, ['received', 'parse_failed']), lt(dailyReports.parseAttempts, MAX_ATTEMPTS)))
+  for (const r of due) await readReport(deps, r.id) // one at a time: stays under the AI's rate limit
+  return due.length
 }

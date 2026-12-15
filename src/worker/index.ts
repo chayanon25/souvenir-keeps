@@ -6,10 +6,10 @@ import { completenessOf } from '../domain/product'
 import { clashes, type RateKind } from '../domain/rates'
 import { and, desc, eq, min } from 'drizzle-orm'
 import { verifyAccessJwt } from './access'
-import { audit, body, isBaht, isDate, isId, isMoney, type AppEnv } from './http'
+import { audit, body, isBaht, isDate, isId, isMoney, type AppEnv, type Env } from './http'
 import { review } from './review'
 import { handleEvents, lineApi, verifySignature, type LineEvent } from './line'
-import { readerFor, readReport } from './ai'
+import { readerFor, readReport, retryReads } from './ai'
 import { getDb } from './db/client'
 import { auditLog, categories, dailyReports, expenses, products, purchaseBills, rateSettings, saleLines, suppliers } from './db/schema'
 import { loadMonthInput } from './db/seed'
@@ -28,7 +28,7 @@ function monthsBetween(from: string, to: string): string[] {
   return out
 }
 
-const app = new Hono<AppEnv>()
+export const app = new Hono<AppEnv>()
   .get('/api/health', (c) => c.json({ ok: true, name: appName() }))
   // Outside /api/*: LINE cannot log in through Access, so the signature is the check here
   .post('/line/webhook', async (c) => {
@@ -239,4 +239,11 @@ const app = new Hono<AppEnv>()
   .get('/api/audit', async (c) => c.json(await getDb(c.env.DB).select().from(auditLog).orderBy(desc(auditLog.id)).limit(100)))
 
 export type AppType = typeof app
-export default app
+export default {
+  fetch: app.fetch,
+  // Every 15 minutes: retry days the AI has not read yet (webhook read timed out or the AI was down)
+  async scheduled(_event: ScheduledController, env: Env) {
+    const reader = readerFor(env)
+    if (reader) await retryReads({ db: getDb(env.DB), images: env.IMAGES, reader })
+  },
+} satisfies ExportedHandler<Env>
