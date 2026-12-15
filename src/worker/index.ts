@@ -1,10 +1,14 @@
 import { Hono } from 'hono'
 import { appName } from '../domain/health'
 import { monthlyPnl } from '../domain/pnl'
-import { and, eq, inArray, min } from 'drizzle-orm'
+import { CATEGORY_CODES, nextCode } from '../domain/codes'
+import { completenessOf } from '../domain/product'
+import { clashes, type RateKind } from '../domain/rates'
+import { and, desc, eq, inArray, min } from 'drizzle-orm'
 import { verifyAccessJwt } from './access'
 import { getDb } from './db/client'
-import { dailyReports, expenses, purchaseBills, saleLines } from './db/schema'
+import { auditLog, categories, dailyReports, expenses, products, purchaseBills, rateSettings, saleLines, suppliers } from './db/schema'
+import type { Db } from './db/client'
 import { loadMonthInput } from './db/seed'
 import { IMPORT_NOTE } from './import/toSql'
 
@@ -30,6 +34,14 @@ const isBaht = (n: unknown): n is number => Number.isInteger(n) && (n as number)
 const isId = (s: string) => /^\d+$/.test(s)
 const body = async (c: { req: { json: () => Promise<unknown> } }) => ((await c.req.json().catch(() => ({}))) ?? {}) as Record<string, unknown>
 
+const isMoney = (n: unknown) => n === null || isBaht(n)
+const RATE_KINDS: RateKind[] = ['rent', 'daily_wage', 'card_fee_pct']
+
+/** One row per change, so the owner can see what was edited after the fact. */
+async function audit(db: Db, by: string, tableName: string, rowId: string | number, action: 'insert' | 'update' | 'delete', before: unknown, after: unknown) {
+  await db.insert(auditLog).values({ tableName, rowId: String(rowId), action, before: before ?? null, after: after ?? null, by, at: Date.now() })
+}
+
 function monthsBetween(from: string, to: string): string[] {
   const out: string[] = []
   const d = new Date(`${from}-01T00:00:00Z`)
@@ -37,15 +49,18 @@ function monthsBetween(from: string, to: string): string[] {
   return out
 }
 
-const app = new Hono<{ Bindings: Env }>()
+const app = new Hono<{ Bindings: Env; Variables: { email: string } }>()
   .get('/api/health', (c) => c.json({ ok: true, name: appName() }))
   .use('/api/*', async (c, next) => {
-    if (c.env.DEV_NO_AUTH === 'true') return next()
+    if (c.env.DEV_NO_AUTH === 'true') {
+      c.set('email', 'dev')
+      return next()
+    }
     const { ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: aud } = c.env
     // Fail closed: without Access settings nothing but the health check is served
     if (!team || !aud) return c.json({ error: 'login is not configured' }, 503)
     try {
-      await verifyAccessJwt(c.req.header('Cf-Access-Jwt-Assertion'), { team, aud })
+      c.set('email', await verifyAccessJwt(c.req.header('Cf-Access-Jwt-Assertion'), { team, aud }))
     } catch {
       return c.json({ error: 'not signed in' }, 401)
     }
@@ -89,6 +104,7 @@ const app = new Hono<{ Bindings: Env }>()
     const { sales } = await body(c)
     if (!isDate(date) || !isBaht(sales)) return c.json({ error: 'ต้องเป็นวันที่จริงและยอดเป็นจำนวนเต็มบาท 0 ขึ้นไป' }, 400)
     const db = getDb(c.env.DB)
+    const [old] = await db.select({ total: dailyReports.writtenTotal }).from(dailyReports).where(eq(dailyReports.businessDate, date))
     const [report] = await db
       .insert(dailyReports)
       .values({ businessDate: date, status: 'confirmed', writtenTotal: sales, confirmedAt: Date.now(), confirmedBy: 'owner' })
@@ -98,46 +114,134 @@ const app = new Hono<{ Bindings: Env }>()
       db.delete(saleLines).where(and(eq(saleLines.report, report!.id), inArray(saleLines.rawText, [WEB_NOTE, IMPORT_NOTE]))),
       db.insert(saleLines).values({ report: report!.id, rawText: WEB_NOTE, qty: 1, unitPrice: sales, lineTotal: sales, confidence: 100, resolvedBy: 'owner', needsReview: false }),
     ])
+    await audit(db, c.get('email'), 'daily_reports', date, old ? 'update' : 'insert', old ? { sales: old.total } : null, { sales })
     return c.json({ ok: true })
   })
   .delete('/api/days/:date', async (c) => {
     const date = c.req.param('date')
     if (!isDate(date)) return c.json({ error: 'bad date' }, 400)
     const db = getDb(c.env.DB)
-    const [report] = await db.select({ id: dailyReports.id }).from(dailyReports).where(eq(dailyReports.businessDate, date))
-    if (report) await db.batch([db.delete(saleLines).where(eq(saleLines.report, report.id)), db.delete(dailyReports).where(eq(dailyReports.id, report.id))])
+    const [report] = await db.select({ id: dailyReports.id, total: dailyReports.writtenTotal }).from(dailyReports).where(eq(dailyReports.businessDate, date))
+    if (report) {
+      await db.batch([db.delete(saleLines).where(eq(saleLines.report, report.id)), db.delete(dailyReports).where(eq(dailyReports.id, report.id))])
+      await audit(db, c.get('email'), 'daily_reports', date, 'delete', { sales: report.total }, null)
+    }
     return c.json({ ok: true })
   })
   .post('/api/bills', async (c) => {
     const { date, vendor, total, hasReceipt } = await body(c)
     if (!isDate(date) || typeof vendor !== 'string' || !vendor.trim() || !isBaht(total)) return c.json({ error: 'ต้องมีวันที่ ร้าน และยอดเป็นจำนวนเต็มบาท' }, 400)
-    const [row] = await getDb(c.env.DB)
-      .insert(purchaseBills)
-      .values({ billDate: date, paidMonth: date.slice(0, 7), vendor: vendor.trim(), total, hasReceipt: hasReceipt !== false, status: 'confirmed' })
-      .returning({ id: purchaseBills.id })
+    const db = getDb(c.env.DB)
+    const values = { billDate: date, paidMonth: date.slice(0, 7), vendor: vendor.trim(), total, hasReceipt: hasReceipt !== false, status: 'confirmed' as const }
+    const [row] = await db.insert(purchaseBills).values(values).returning({ id: purchaseBills.id })
+    await audit(db, c.get('email'), 'purchase_bills', row!.id, 'insert', null, values)
     return c.json(row)
   })
   .delete('/api/bills/:id', async (c) => {
     const id = c.req.param('id')
     if (!isId(id)) return c.json({ error: 'bad id' }, 400)
-    await getDb(c.env.DB).delete(purchaseBills).where(eq(purchaseBills.id, Number(id)))
+    const db = getDb(c.env.DB)
+    const [gone] = await db.delete(purchaseBills).where(eq(purchaseBills.id, Number(id))).returning()
+    if (gone) await audit(db, c.get('email'), 'purchase_bills', id, 'delete', gone, null)
     return c.json({ ok: true })
   })
   .post('/api/expenses', async (c) => {
     const { date, amount, note } = await body(c)
     if (!isDate(date) || !isBaht(amount)) return c.json({ error: 'ต้องมีวันที่และยอดเป็นจำนวนเต็มบาท' }, 400)
-    const [row] = await getDb(c.env.DB)
-      .insert(expenses)
-      .values({ month: date.slice(0, 7), date, category: 'other', amount, note: typeof note === 'string' && note.trim() ? note.trim() : null })
-      .returning({ id: expenses.id })
+    const db = getDb(c.env.DB)
+    const values = { month: date.slice(0, 7), date, category: 'other' as const, amount, note: typeof note === 'string' && note.trim() ? note.trim() : null }
+    const [row] = await db.insert(expenses).values(values).returning({ id: expenses.id })
+    await audit(db, c.get('email'), 'expenses', row!.id, 'insert', null, values)
     return c.json(row)
   })
   .delete('/api/expenses/:id', async (c) => {
     const id = c.req.param('id')
     if (!isId(id)) return c.json({ error: 'bad id' }, 400)
-    await getDb(c.env.DB).delete(expenses).where(and(eq(expenses.id, Number(id)), eq(expenses.category, 'other')))
+    const db = getDb(c.env.DB)
+    const [gone] = await db.delete(expenses).where(and(eq(expenses.id, Number(id)), eq(expenses.category, 'other'))).returning()
+    if (gone) await audit(db, c.get('email'), 'expenses', id, 'delete', gone, null)
     return c.json({ ok: true })
   })
+  .get('/api/products', async (c) => {
+    const db = getDb(c.env.DB)
+    return c.json({
+      products: await db.select().from(products).orderBy(products.code),
+      categories: await db.select().from(categories).orderBy(categories.code),
+      suppliers: await db.select({ code: suppliers.code, name: suppliers.name }).from(suppliers).orderBy(suppliers.code),
+    })
+  })
+  .post('/api/products', async (c) => {
+    const { category, name, nameEn, price = null, unitCost = null, supplier = null, note } = await body(c)
+    if (typeof category !== 'string' || !(CATEGORY_CODES as readonly string[]).includes(category) || typeof name !== 'string' || !name.trim() || !isMoney(price) || !isMoney(unitCost) || (supplier !== null && typeof supplier !== 'string'))
+      return c.json({ error: 'ต้องมีหมวดและชื่อ ราคา/ทุนเป็นจำนวนเต็มบาท' }, 400)
+    const db = getDb(c.env.DB)
+    const codes = (await db.select({ code: products.code }).from(products)).map((p) => p.code)
+    const facts = { price: price as number | null, unitCost: unitCost as number | null, supplier: (supplier as string | null) || null }
+    const values = {
+      code: nextCode(category, codes), category, name: name.trim(), nameEn: typeof nameEn === 'string' && nameEn.trim() ? nameEn.trim() : null,
+      ...facts, costStatus: facts.unitCost === null ? ('unknown' as const) : ('confirmed' as const), completeness: completenessOf(facts),
+      note: typeof note === 'string' && note.trim() ? note.trim() : null,
+    }
+    try {
+      const [row] = await db.insert(products).values(values).returning()
+      await audit(db, c.get('email'), 'products', row!.id, 'insert', null, values)
+      return c.json(row)
+    } catch {
+      return c.json({ error: 'ไม่พบแหล่งซื้อนี้' }, 400)
+    }
+  })
+  .patch('/api/products/:id', async (c) => {
+    const id = c.req.param('id')
+    if (!isId(id)) return c.json({ error: 'bad id' }, 400)
+    const db = getDb(c.env.DB)
+    const [old] = await db.select().from(products).where(eq(products.id, Number(id)))
+    if (!old) return c.json({ error: 'ไม่พบสินค้า' }, 404)
+    const b = await body(c)
+    const text = (v: unknown, keep: string | null) => (v === undefined ? keep : typeof v === 'string' && v.trim() ? v.trim() : null)
+    const name = b.name === undefined ? old.name : typeof b.name === 'string' ? b.name.trim() : ''
+    const price = b.price === undefined ? old.price : b.price
+    const unitCost = b.unitCost === undefined ? old.unitCost : b.unitCost
+    const aliases = b.aliases === undefined ? old.aliases : b.aliases
+    if (!name || !isMoney(price) || !isMoney(unitCost) || !Array.isArray(aliases) || !aliases.every((a) => typeof a === 'string') || (b.active !== undefined && typeof b.active !== 'boolean'))
+      return c.json({ error: 'ข้อมูลไม่ถูกต้อง' }, 400)
+    const facts = { price: price as number | null, unitCost: unitCost as number | null, supplier: text(b.supplier, old.supplier) }
+    // Code and category are never changed: codes are written on paper and must stay stable
+    const values = {
+      name, nameEn: text(b.nameEn, old.nameEn), ...facts, aliases: (aliases as string[]).map((a) => a.trim()).filter(Boolean),
+      costStatus: facts.unitCost === null ? ('unknown' as const) : old.unitCost === facts.unitCost ? old.costStatus : ('confirmed' as const),
+      completeness: completenessOf(facts), note: text(b.note, old.note), active: (b.active as boolean | undefined) ?? old.active,
+    }
+    try {
+      const [row] = await db.update(products).set(values).where(eq(products.id, old.id)).returning()
+      await audit(db, c.get('email'), 'products', old.id, 'update', old, row)
+      return c.json(row)
+    } catch {
+      return c.json({ error: 'ไม่พบแหล่งซื้อนี้' }, 400)
+    }
+  })
+  .get('/api/rates', async (c) => c.json(await getDb(c.env.DB).select().from(rateSettings).orderBy(rateSettings.kind, rateSettings.effectiveFromMonth)))
+  .post('/api/rates', async (c) => {
+    const { kind, amount, effectiveFromMonth, months = null } = await body(c)
+    const monthsOk = months === null || (Array.isArray(months) && months.length > 0 && months.every((m) => Number.isInteger(m) && m >= 1 && m <= 12))
+    if (!RATE_KINDS.includes(kind as RateKind) || !isBaht(amount) || (kind === 'card_fee_pct' && (amount as number) > 100) || typeof effectiveFromMonth !== 'string' || !MONTH_RE.test(effectiveFromMonth) || !monthsOk)
+      return c.json({ error: 'ข้อมูลอัตราไม่ถูกต้อง' }, 400)
+    const db = getDb(c.env.DB)
+    const next = { kind: kind as RateKind, amount: amount as number, effectiveFromMonth, months: months === null ? null : [...new Set(months as number[])].sort((a, b) => a - b) }
+    const existing = await db.select().from(rateSettings)
+    if (clashes(next, existing)) return c.json({ error: 'มีอัตราที่เริ่มเดือนเดียวกันและครอบคลุมเดือนเดียวกันอยู่แล้ว ให้ลบอันเดิมก่อน' }, 409)
+    const [row] = await db.insert(rateSettings).values(next).returning()
+    await audit(db, c.get('email'), 'rate_settings', row!.id, 'insert', null, next)
+    return c.json(row)
+  })
+  .delete('/api/rates/:id', async (c) => {
+    const id = c.req.param('id')
+    if (!isId(id)) return c.json({ error: 'bad id' }, 400)
+    const db = getDb(c.env.DB)
+    const [gone] = await db.delete(rateSettings).where(eq(rateSettings.id, Number(id))).returning()
+    if (gone) await audit(db, c.get('email'), 'rate_settings', id, 'delete', gone, null)
+    return c.json({ ok: true })
+  })
+  .get('/api/audit', async (c) => c.json(await getDb(c.env.DB).select().from(auditLog).orderBy(desc(auditLog.id)).limit(100)))
 
 export type AppType = typeof app
 export default app

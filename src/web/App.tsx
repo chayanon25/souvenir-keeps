@@ -1,17 +1,15 @@
 import { useEffect, useState } from 'react'
 import type { MonthPnl } from '@/domain/pnl'
+import { baht, call, signed } from './lib'
+import { download, toCsv, type Cell } from './csv'
+import { Products } from './Products'
+import { Settings } from './Settings'
 
-const baht = (n: number) => (n + 0).toLocaleString('th-TH') // + 0 turns -0 into 0
-const signed = (n: number) => (n > 0 ? '+' : '') + baht(n)
 
 function thisMonth() {
   return new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 7)
 }
 
-async function call(method: string, path: string, body?: unknown) {
-  const r = await fetch(path, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
-  if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? 'บันทึกไม่สำเร็จ')
-}
 
 type Entries = { bills: { id: number; date: string; vendor: string; total: number; hasReceipt: boolean }[]; expenses: { id: number; date: string; amount: number; note: string | null }[] }
 
@@ -28,7 +26,7 @@ function EntryForms({ month, onChange, version }: { month: string; onChange: () 
     fetch(`/api/months/${month}/entries`).then(async (r) => r.ok && setEntries(await r.json()))
   }, [month, version])
 
-  const run = (job: () => Promise<void>) => async (e?: React.FormEvent<HTMLFormElement>) => {
+  const run = (job: () => Promise<unknown>) => async (e?: React.FormEvent<HTMLFormElement>) => {
     e?.preventDefault()
     const form = e?.currentTarget
     setError(null)
@@ -93,6 +91,24 @@ function EntryForms({ month, onChange, version }: { month: string; onChange: () 
   )
 }
 
+async function exportCsv(data: MonthPnl, summary: [string, number, boolean?][]) {
+  const e = await call<Entries>('GET', `/api/months/${data.month}/entries`)
+  const rows: Cell[][] = [
+    [`สรุปกำไร/ขาดทุน ${data.month}`],
+    ...summary.map(([t, n]) => [t, n]),
+    [],
+    ['วันที่', 'ยอดขาย', 'ยอดขาย - ค่าจ้าง', 'ติดลบ'],
+    ...data.daily.rows.map((r) => [r.date, r.sales, r.margin, r.negative ? 'ติดลบ' : '']),
+    [],
+    ['วันที่บิล', 'ร้านที่ซื้อ', 'ยอดเงิน', 'มีบิล'],
+    ...e.bills.map((b) => [b.date, b.vendor, b.total, b.hasReceipt ? 'มี' : 'ไม่มี']),
+    [],
+    ['วันที่', 'ค่าใช้จ่ายอื่น', 'ยอดเงิน'],
+    ...e.expenses.map((x) => [x.date, x.note, x.amount]),
+  ]
+  download(`souvenir-keeps-${data.month}.csv`, toCsv(rows))
+}
+
 function MonthReport({ month, setMonth }: { month: string; setMonth: (m: string) => void }) {
   const [data, setData] = useState<MonthPnl | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -125,7 +141,11 @@ function MonthReport({ month, setMonth }: { month: string; setMonth: (m: string)
       <>
         <header>
           <div><p className="sub">สรุปกำไร/ขาดทุน</p><h1>{label}</h1></div>
-          <label className="sub">เลือกเดือน<br /><input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
+          <div className="tools">
+            <label className="sub">เลือกเดือน<br /><input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
+            {data && <button className="secondary" onClick={() => print()}>PDF / พิมพ์</button>}
+            {data && <button className="secondary" onClick={() => exportCsv(data, summary)}>Excel (CSV)</button>}
+          </div>
         </header>
 
         {error && <p role="alert" className="alert">{error}</p>}
@@ -232,21 +252,33 @@ function useHash() {
   return hash
 }
 
+const PAGES = [
+  { hash: '#/', label: 'ภาพรวม', match: (h: string) => h === '' || h === '#/' },
+  { hash: '#/month', label: 'รายงานเดือน', match: (h: string) => h.startsWith('#/month') },
+  { hash: '#/products', label: 'สินค้า', match: (h: string) => h === '#/products' },
+  { hash: '#/settings', label: 'ตั้งค่า', match: (h: string) => h === '#/settings' },
+]
+
 export function App() {
   const hash = useHash()
   const month = /^#\/month\/(\d{4}-\d{2})$/.exec(hash)?.[1]
-  const onReport = hash.startsWith('#/month')
+  const page = PAGES.find((p) => p.match(hash))?.hash ?? '#/'
   return (
     <div className="app">
       <aside>
         <div className="brand"><b>Souvenir Keeps</b><span>หลังบ้านร้าน · ยาง ภูเก็ต</span></div>
         <nav>
-          <a href="#/" className={onReport ? '' : 'on'} aria-current={onReport ? undefined : 'page'}>ภาพรวม</a>
-          <a href={`#/month/${month ?? thisMonth()}`} className={onReport ? 'on' : ''} aria-current={onReport ? 'page' : undefined}>รายงานเดือน</a>
+          {PAGES.map((p) => {
+            const on = p.hash === page
+            return <a key={p.hash} href={p.hash === '#/month' ? `#/month/${month ?? thisMonth()}` : p.hash} className={on ? 'on' : ''} aria-current={on ? 'page' : undefined}>{p.label}</a>
+          })}
         </nav>
       </aside>
       <main>
-        {onReport ? <MonthReport month={month ?? thisMonth()} setMonth={(m) => (location.hash = `#/month/${m}`)} /> : <Overview />}
+        {page === '#/month' && <MonthReport month={month ?? thisMonth()} setMonth={(m) => (location.hash = `#/month/${m}`)} />}
+        {page === '#/products' && <Products />}
+        {page === '#/settings' && <Settings />}
+        {page === '#/' && <Overview />}
       </main>
     </div>
   )

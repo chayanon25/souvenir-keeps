@@ -42,6 +42,26 @@ h3 { font-size: 0.95rem; margin: 1.25rem 0 0.5rem; }
 form.row { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; }
 form.row label { display: grid; gap: 0.25rem; font-size: 0.85rem; }
 form.row label.check { display: flex; align-items: center; gap: 0.4rem; min-height: 44px; }
-form.row input:not([type='checkbox']) { min-height: 44px; padding: 0 0.6rem; border: 1px solid #d6cdbd; border-radius: 8px; font: inherit; }
+form.row input:not([type='checkbox']) { min-height: 44px; padding: 0 0.6rem; border: 1px solid var(--line); border-radius: 8px; font: inherit;; background: var(--card); color: var(--ink); }
 form.row button { min-height: 44px; padding: 0 1.1rem; border: 0; border-radius: 8px; background: #0F7480; color: #fff; font: inherit; cursor: pointer; }
-button.link { background: none; border: 0; color: #C9472F; font: inherit; cursor: pointer; min-height: 32px; }
+button.link { background: none; border: 0; color: var(--orgtx); font: inherit; cursor: pointer; min-height: 32px; }
+
+.tools { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: end; }
+button.secondary, form.row button.secondary { min-height: 44px; padding: 0 1rem; border: 1px solid #0F7480; border-radius: 8px; background: transparent; color: var(--tealtx); font: inherit; cursor: pointer; }
+form.row select { min-height: 44px; padding: 0 0.5rem; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--card); color: var(--ink); }
+td.num { white-space: nowrap; }
+fieldset.months { display: flex; flex-wrap: wrap; gap: 0 0.75rem; border: 1px solid var(--line); border-radius: 8px; padding: 0.25rem 0.75rem; }
+fieldset.months label.check { min-height: 32px; }
+.row-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.tag { display: inline-block; margin: 0 0.25rem 0.1rem 0; padding: 0 0.45rem; border-radius: 999px; background: color-mix(in srgb, var(--org) 18%, transparent); color: var(--orgtx); font-size: 0.75rem; }
+tr.muted td { opacity: 0.5; }
+td.code { font-family: ui-monospace, monospace; font-size: 0.75rem; max-width: 18rem; overflow-wrap: anywhere; }
+.ok { padding: 0.6rem 0.9rem; border-radius: 8px; background: color-mix(in srgb, var(--teal) 18%, transparent); color: var(--tealtx); }
+
+@media print {
+  aside, form, .tools input, .tools button, button.link, .alert { display: none !important; }
+  .app { display: block; }
+  main { padding: 0; }
+  .card { break-inside: avoid; box-shadow: none; border: 1px solid #ccc; }
+  body { background: #fff; color: #000; }
+}

@@ -30,3 +30,13 @@ export function rateFor(settings: RateSetting[], kind: RateKind, month: string):
   }
   return latest.amount
 }
+
+/** True when a new setting would make rateFor ambiguous: same kind and start month, and at least one month covered by both. */
+export function clashes(next: RateSetting, existing: RateSetting[]): boolean {
+  return existing.some(
+    (s) =>
+      s.kind === next.kind &&
+      s.effectiveFromMonth === next.effectiveFromMonth &&
+      (s.months === null || next.months === null || s.months.some((m) => next.months!.includes(m))),
+  )
+}
