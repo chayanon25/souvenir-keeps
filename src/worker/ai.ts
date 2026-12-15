@@ -1,6 +1,7 @@
 import { and, eq, notInArray } from 'drizzle-orm'
 import { parseAiReport, toSaleLines } from '../domain/aiRead'
 import type { Db } from './db/client'
+import type { Env } from './http'
 import { dailyReports, images, products, reportMessages, saleLines, staff } from './db/schema'
 import { IMPORT_NOTE, WEB_NOTE } from './import/toSql'
 
@@ -101,4 +102,8 @@ export async function readReport(deps: { db: Db; images: R2Bucket; reader: Sales
     await db.update(dailyReports).set({ status: 'parse_failed', parseAttempts: attempts }).where(eq(dailyReports.id, reportId))
     return 'parse_failed'
   }
+}
+
+export function readerFor(env: Env): SalesReader | null {
+  return env.GEMINI_API_KEY ? geminiReader(env.GEMINI_API_KEY, env.GEMINI_MODEL ?? 'gemini-3.8-flash') : null
 }

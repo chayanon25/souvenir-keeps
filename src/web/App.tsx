@@ -5,6 +5,7 @@ import { download, toCsv, type Cell } from './csv'
 import { Products } from './Products'
 import { Settings } from './Settings'
 import { Today } from './Today'
+import { Review } from './Review'
 
 
 function thisMonth() {
@@ -255,6 +256,7 @@ function useHash() {
 
 const PAGES = [
   { hash: '#/', label: 'วันนี้', match: (h: string) => h === '' || h === '#/' },
+  { hash: '#/review', label: 'รอตรวจ', match: (h: string) => h === '#/review' },
   { hash: '#/month', label: 'รายงานเดือน', match: (h: string) => h.startsWith('#/month') },
   { hash: '#/products', label: 'สินค้า', match: (h: string) => h === '#/products' },
   { hash: '#/settings', label: 'ตั้งค่า', match: (h: string) => h === '#/settings' },
@@ -288,6 +290,7 @@ export function App() {
       </aside>
       <main>
         {page === '#/month' && <MonthReport month={month ?? thisMonth()} setMonth={(m) => (location.hash = `#/month/${m}`)} />}
+        {page === '#/review' && <Review />}
         {page === '#/products' && <Products />}
         {page === '#/settings' && <Settings />}
         {page === '#/' && <Today><Overview /></Today>}

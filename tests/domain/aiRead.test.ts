@@ -38,6 +38,7 @@ describe('toSaleLines', () => {
   it('sends unsure, unknown or missing codes to review with up to 3 candidates', () => {
     expect(toSaleLines(read('BR-001', 0.79), catalog)[0]).toMatchObject({ product: null, needsReview: true, resolvedBy: null })
     expect(toSaleLines(read('ZZ-999', 0.99), catalog)[0]).toMatchObject({ product: null, needsReview: true })
+    expect(toSaleLines(read('BR-001', 0.95, ['MG-001']), catalog)[0]).toMatchObject({ product: null, needsReview: true })
     const [l] = toSaleLines(read(null, 0.3, ['MG-001', 'BR-001', 'XX-1', 'BR-001']), catalog)
     expect(l!.candidates.map((c) => c.productId)).toEqual([2, 1])
   })

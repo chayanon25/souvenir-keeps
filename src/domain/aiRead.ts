@@ -1,3 +1,5 @@
+import { resolutionFor } from './review'
+
 /** What an AI reader returns for one day's photos and messages, after checking. */
 export interface AiReport {
   businessDate: string | null
@@ -17,9 +19,6 @@ export interface AiLine {
   confidence: number
   candidateCodes: string[]
 }
-
-/** The AI may set a product code by itself only at or above this confidence. */
-export const SURE = 0.8
 
 const PAYMENTS = ['cash', 'transfer', 'card'] as const
 
@@ -59,8 +58,8 @@ export function toSaleLines(report: AiReport, catalog: CatalogItem[]) {
   const idOf = (code: string | null) => catalog.find((p) => p.code === code)?.id ?? null
   return report.lines.map((l) => {
     const known = idOf(l.productCode)
-    const sure = known !== null && l.confidence >= SURE
     const candidateIds = [...new Set([l.productCode, ...l.candidateCodes].map(idOf).filter((id): id is number => id !== null))]
+    const sure = resolutionFor({ productId: known === null ? null : String(known), qty: l.qty, unitPrice: l.unitPrice, confidence: l.confidence, candidateCount: candidateIds.length }) === 'auto'
     return {
       rawText: l.rawText,
       qty: l.qty,
