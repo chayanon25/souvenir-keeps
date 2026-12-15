@@ -8,8 +8,7 @@ function thisMonth() {
   return new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 7)
 }
 
-export function App() {
-  const [month, setMonth] = useState(thisMonth())
+function MonthReport({ month, setMonth }: { month: string; setMonth: (m: string) => void }) {
   const [data, setData] = useState<MonthPnl | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -36,12 +35,7 @@ export function App() {
     : []
 
   return (
-    <div className="app">
-      <aside>
-        <div className="brand"><b>Souvenir Keeps</b><span>หลังบ้านร้าน · ยาง ภูเก็ต</span></div>
-        <nav><a href="/" className="on" aria-current="page">รายงานเดือน</a></nav>
-      </aside>
-      <main>
+      <>
         <header>
           <div><p className="sub">สรุปกำไร/ขาดทุน</p><h1>{label}</h1></div>
           <label className="sub">เลือกเดือน<br /><input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
@@ -91,6 +85,79 @@ export function App() {
             </div>
           </>
         )}
+      </>
+  )
+}
+
+type MonthSummary = { month: string; sales: number; profit: number; beforePurchases: number }
+
+const monthName = (m: string) => new Date(`${m}-01T00:00:00`).toLocaleDateString('th-TH', { month: 'short', year: '2-digit' })
+
+function Overview() {
+  const [months, setMonths] = useState<MonthSummary[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    fetch(`/api/months?to=${thisMonth()}`)
+      .then(async (r) => (r.ok ? setMonths(await r.json()) : setError('โหลดข้อมูลไม่สำเร็จ')))
+      .catch(() => setError('โหลดข้อมูลไม่สำเร็จ'))
+  }, [])
+
+  if (error) return <p role="alert" className="alert">{error}</p>
+  if (!months) return <p className="sub">กำลังโหลด...</p>
+  const max = Math.max(1, ...months.map((m) => Math.abs(m.profit)))
+  const total = months.reduce((s, m) => s + m.profit, 0)
+  const best = months.reduce<MonthSummary | null>((b, m) => (!b || m.profit > b.profit ? m : b), null)
+
+  return (
+    <>
+      <header><div><p className="sub">ภาพรวมร้าน</p><h1>กำไรรายเดือน</h1></div></header>
+      <div className="grid">
+        <div className="card kpi hero"><p>กำไรรวม {months.length} เดือน</p><div className="big">{signed(total)}</div></div>
+        <div className="card kpi"><p>เดือนที่กำไรสูงสุด</p><div className="big">{best ? monthName(best.month) : '-'}</div><p>{best ? signed(best.profit) : ''}</p></div>
+        <div className="card kpi"><p>ยอดขายรวม</p><div className="big">{baht(months.reduce((s, m) => s + m.sales, 0))}</div></div>
+      </div>
+      <div className="card">
+        <h2>กำไร/ขาดทุนรายเดือน (บาท)</h2>
+        <div className="bars">
+          {months.map((m) => (
+            <a key={m.month} className="bar" href={`#/month/${m.month}`} aria-label={`${monthName(m.month)} ${signed(m.profit)} บาท เปิดรายงาน`}>
+              <span>{monthName(m.month)}</span>
+              <i className={m.profit < 0 ? 'loss' : ''} style={{ width: `${(Math.abs(m.profit) / max) * 100}%` }} />
+              <span className={`num ${m.profit < 0 ? 'neg' : ''}`}>{signed(m.profit)}</span>
+            </a>
+          ))}
+        </div>
+        <p className="note">กดที่แท่งเพื่อดูรายงานของเดือนนั้น · สีส้ม = ขาดทุน · เดือนปัจจุบันยังไม่จบเดือน</p>
+      </div>
+    </>
+  )
+}
+
+function useHash() {
+  const [hash, setHash] = useState(location.hash)
+  useEffect(() => {
+    const on = () => setHash(location.hash)
+    addEventListener('hashchange', on)
+    return () => removeEventListener('hashchange', on)
+  }, [])
+  return hash
+}
+
+export function App() {
+  const hash = useHash()
+  const month = /^#\/month\/(\d{4}-\d{2})$/.exec(hash)?.[1]
+  const onReport = hash.startsWith('#/month')
+  return (
+    <div className="app">
+      <aside>
+        <div className="brand"><b>Souvenir Keeps</b><span>หลังบ้านร้าน · ยาง ภูเก็ต</span></div>
+        <nav>
+          <a href="#/" className={onReport ? '' : 'on'} aria-current={onReport ? undefined : 'page'}>ภาพรวม</a>
+          <a href={`#/month/${month ?? thisMonth()}`} className={onReport ? 'on' : ''} aria-current={onReport ? 'page' : undefined}>รายงานเดือน</a>
+        </nav>
+      </aside>
+      <main>
+        {onReport ? <MonthReport month={month ?? thisMonth()} setMonth={(m) => (location.hash = `#/month/${m}`)} /> : <Overview />}
       </main>
     </div>
   )

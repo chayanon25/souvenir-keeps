@@ -18,6 +18,16 @@ describe('GET /api/months/:month', () => {
     expect(body.daily.negativeDays).toBe(1)
   })
 
+  it('lists every month from the first report to the given month', async () => {
+    await seedBase(getDb(env.DB))
+    const sql = historyToSql([{ month: '2026-10', days: [{ date: '2026-10-05', status: 'confirmed', sales: 2000 }], bills: [] }], [], [])
+    await env.DB.batch(sql.split(';\n').map((s) => s.trim()).filter(Boolean).map((s) => env.DB.prepare(s)))
+    const res = await SELF.fetch('https://x/api/months?to=2026-12')
+    const body = await res.json<{ month: string; sales: number; profit: number }[]>()
+    expect(body.map((m) => m.month)).toEqual(['2026-10', '2026-11', '2026-12'])
+    expect(body[0]).toMatchObject({ sales: 2000, profit: 2000 - 400 - 10000 })
+  })
+
   it('rejects a bad month', async () => {
     expect((await SELF.fetch('https://x/api/months/2026-13')).status).toBe(400)
     expect((await SELF.fetch('https://x/api/months/abc')).status).toBe(400)
