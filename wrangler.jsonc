@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "souvenir-keeps",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-08-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "not_found_handling": "single-page-application", "run_worker_first": ["/api/*", "/line/*"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "souvenir-keeps", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+  ],
+  "r2_buckets": [
+    { "binding": "IMAGES", "bucket_name": "souvenir-keeps-images" },
+    { "binding": "BACKUPS", "bucket_name": "souvenir-keeps-backups" }
+  ]
+}
