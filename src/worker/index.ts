@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { appName } from '../domain/health'
 import { monthlyPnl } from '../domain/pnl'
 import { min } from 'drizzle-orm'
+import { verifyAccessJwt } from './access'
 import { getDb } from './db/client'
 import { dailyReports } from './db/schema'
 import { loadMonthInput } from './db/seed'
@@ -10,6 +11,11 @@ export type Env = {
   DB: D1Database
   IMAGES: R2Bucket
   BACKUPS: R2Bucket
+  /** https://<team>.cloudflareaccess.com */
+  ACCESS_TEAM_DOMAIN?: string
+  ACCESS_AUD?: string
+  /** Local dev and tests only (.dev.vars); never set in production */
+  DEV_NO_AUTH?: string
 }
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/
@@ -23,6 +29,18 @@ function monthsBetween(from: string, to: string): string[] {
 
 const app = new Hono<{ Bindings: Env }>()
   .get('/api/health', (c) => c.json({ ok: true, name: appName() }))
+  .use('/api/*', async (c, next) => {
+    if (c.env.DEV_NO_AUTH === 'true') return next()
+    const { ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: aud } = c.env
+    // Fail closed: without Access settings nothing but the health check is served
+    if (!team || !aud) return c.json({ error: 'login is not configured' }, 503)
+    try {
+      await verifyAccessJwt(c.req.header('Cf-Access-Jwt-Assertion'), { team, aud })
+    } catch {
+      return c.json({ error: 'not signed in' }, 401)
+    }
+    return next()
+  })
   .get('/api/months', async (c) => {
     const to = c.req.query('to') ?? ''
     if (!MONTH_RE.test(to)) return c.json({ error: 'to must be YYYY-MM' }, 400)
