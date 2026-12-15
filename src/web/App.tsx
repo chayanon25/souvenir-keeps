@@ -8,17 +8,104 @@ function thisMonth() {
   return new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 7)
 }
 
+async function call(method: string, path: string, body?: unknown) {
+  const r = await fetch(path, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+  if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? 'บันทึกไม่สำเร็จ')
+}
+
+type Entries = { bills: { id: number; date: string; vendor: string; total: number; hasReceipt: boolean }[]; expenses: { id: number; date: string; amount: number; note: string | null }[] }
+
+const dayOf = (d: string) => Number(d.slice(8))
+
+/** Forms for the owner to type in day totals, purchase bills and other expenses for one month. */
+function EntryForms({ month, onChange, version }: { month: string; onChange: () => void; version: number }) {
+  const [entries, setEntries] = useState<Entries | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const today = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
+  const defaultDate = today.startsWith(month) ? today : `${month}-01`
+
+  useEffect(() => {
+    fetch(`/api/months/${month}/entries`).then(async (r) => r.ok && setEntries(await r.json()))
+  }, [month, version])
+
+  const run = (job: () => Promise<void>) => async (e?: React.FormEvent<HTMLFormElement>) => {
+    e?.preventDefault()
+    const form = e?.currentTarget
+    setError(null)
+    try {
+      await job()
+      form?.reset()
+      onChange()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+  const field = (e: React.FormEvent<HTMLFormElement>, name: string) => (e.currentTarget.elements.namedItem(name) as HTMLInputElement)
+  const remove = (what: string, path: string) => run(async () => { if (confirm(`ลบ${what}นี้?`)) await call('DELETE', path) })
+
+  return (
+    <div className="card">
+      <h2>กรอกข้อมูล</h2>
+      {error && <p role="alert" className="alert">{error}</p>}
+
+      <h3>ยอดขายรายวัน</h3>
+      <form className="row" onSubmit={(e) => { const f = e; return run(() => call('PUT', `/api/days/${field(f, 'date').value}`, { sales: Number(field(f, 'sales').value) }))(e) }}>
+        <label>วันที่<input name="date" type="date" required defaultValue={defaultDate} min={`${month}-01`} max={`${month}-31`} /></label>
+        <label>ยอดขาย (บาท)<input name="sales" type="number" inputMode="numeric" min={0} step={1} required /></label>
+        <button>บันทึก</button>
+      </form>
+      <p className="note">กรอกวันเดิมซ้ำ = แก้ยอดของวันนั้น · ลบวันได้จากตารางยอดขายรายวัน</p>
+
+      <h3>บิลซื้อสินค้า</h3>
+      <form className="row" onSubmit={(e) => { const f = e; return run(() => call('POST', '/api/bills', { date: field(f, 'date').value, vendor: field(f, 'vendor').value, total: Number(field(f, 'total').value), hasReceipt: field(f, 'receipt').checked }))(e) }}>
+        <label>วันที่<input name="date" type="date" required defaultValue={defaultDate} /></label>
+        <label>ร้านที่ซื้อ<input name="vendor" required /></label>
+        <label>ยอดเงิน (บาท)<input name="total" type="number" inputMode="numeric" min={0} step={1} required /></label>
+        <label className="check"><input name="receipt" type="checkbox" defaultChecked />มีบิล</label>
+        <button>เพิ่ม</button>
+      </form>
+      {entries && entries.bills.length > 0 && (
+        <div className="scroll"><table><tbody>
+          {entries.bills.map((b) => (
+            <tr key={b.id}><td>{dayOf(b.date)}</td><td>{b.vendor}{!b.hasReceipt && ' (ไม่มีบิล)'}</td><td className="r num">{baht(b.total)}</td>
+              <td className="r"><button className="link" onClick={() => remove('บิล', `/api/bills/${b.id}`)()}>ลบ</button></td></tr>
+          ))}
+        </tbody></table></div>
+      )}
+
+      <h3>ค่าใช้จ่ายอื่น</h3>
+      <form className="row" onSubmit={(e) => { const f = e; return run(() => call('POST', '/api/expenses', { date: field(f, 'date').value, amount: Number(field(f, 'amount').value), note: field(f, 'note').value }))(e) }}>
+        <label>วันที่<input name="date" type="date" required defaultValue={defaultDate} /></label>
+        <label>ยอดเงิน (บาท)<input name="amount" type="number" inputMode="numeric" min={0} step={1} required /></label>
+        <label>รายการ<input name="note" /></label>
+        <button>เพิ่ม</button>
+      </form>
+      {entries && entries.expenses.length > 0 && (
+        <div className="scroll"><table><tbody>
+          {entries.expenses.map((x) => (
+            <tr key={x.id}><td>{x.date ? dayOf(x.date) : '-'}</td><td>{x.note ?? '-'}</td><td className="r num">{baht(x.amount)}</td>
+              <td className="r"><button className="link" onClick={() => remove('รายการ', `/api/expenses/${x.id}`)()}>ลบ</button></td></tr>
+          ))}
+        </tbody></table></div>
+      )}
+      <p className="note">ค่าเช่าและค่าจ้างคิดให้อัตโนมัติ ไม่ต้องกรอก</p>
+    </div>
+  )
+}
+
 function MonthReport({ month, setMonth }: { month: string; setMonth: (m: string) => void }) {
   const [data, setData] = useState<MonthPnl | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [version, setVersion] = useState(0)
 
   useEffect(() => {
-    setData(null)
     setError(null)
     fetch(`/api/months/${month}`)
       .then(async (r) => (r.ok ? setData(await r.json()) : setError(((await r.json()) as { error: string }).error)))
       .catch((e) => setError(String(e)))
-  }, [month])
+  }, [month, version])
+
+  useEffect(() => setData(null), [month])
 
   const label = new Date(`${month}-01T00:00:00`).toLocaleDateString('th-TH', { month: 'long', year: 'numeric' })
   const summary: [string, number, boolean?][] = data
@@ -69,13 +156,14 @@ function MonthReport({ month, setMonth }: { month: string; setMonth: (m: string)
                 <p className="sub">ยังไม่มีวันที่ยืนยันในเดือนนี้</p>
               ) : (
                 <div className="scroll"><table>
-                  <thead><tr><th>วันที่</th><th className="r">ยอดขาย</th><th className="r">ยอดขาย - ค่าจ้าง</th></tr></thead>
+                  <thead><tr><th>วันที่</th><th className="r">ยอดขาย</th><th className="r">ยอดขาย - ค่าจ้าง</th><th /></tr></thead>
                   <tbody>
                     {data.daily.rows.map((r) => (
                       <tr key={r.date}>
                         <td>{Number(r.date.slice(8))}</td>
                         <td className="r num">{baht(r.sales)}</td>
                         <td className={`r num ${r.negative ? 'neg' : 'pos'}`}>{signed(r.margin)}{r.negative && ' ติดลบ'}</td>
+                        <td className="r"><button className="link" onClick={async () => { if (confirm(`ลบยอดวันที่ ${dayOf(r.date)}?`)) { await call('DELETE', `/api/days/${r.date}`); setVersion((v) => v + 1) } }}>ลบ</button></td>
                       </tr>
                     ))}
                   </tbody>
@@ -85,6 +173,7 @@ function MonthReport({ month, setMonth }: { month: string; setMonth: (m: string)
             </div>
           </>
         )}
+        {(data || error) && <EntryForms month={month} version={version} onChange={() => setVersion((v) => v + 1)} />}
       </>
   )
 }

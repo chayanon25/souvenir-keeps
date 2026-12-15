@@ -36,3 +36,12 @@ input{font:inherit;min-height:44px;border-radius:10px;padding:0 10px;border:1px 
 .bar:hover{background:var(--bg)}
 .bar i{display:block;height:26px;border-radius:6px;background:var(--teal);min-width:2px}.bar i.loss{background:var(--org)}
 .bar .num{text-align:right;font-weight:600}
+
+/* Entry forms */
+h3 { font-size: 0.95rem; margin: 1.25rem 0 0.5rem; }
+form.row { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; }
+form.row label { display: grid; gap: 0.25rem; font-size: 0.85rem; }
+form.row label.check { display: flex; align-items: center; gap: 0.4rem; min-height: 44px; }
+form.row input:not([type='checkbox']) { min-height: 44px; padding: 0 0.6rem; border: 1px solid #d6cdbd; border-radius: 8px; font: inherit; }
+form.row button { min-height: 44px; padding: 0 1.1rem; border: 0; border-radius: 8px; background: #0F7480; color: #fff; font: inherit; cursor: pointer; }
+button.link { background: none; border: 0; color: #C9472F; font: inherit; cursor: pointer; min-height: 32px; }
