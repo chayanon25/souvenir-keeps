@@ -83,7 +83,7 @@ export function Review() {
             <div className="alert">
               มีข้อความจากคนที่ยังไม่อนุมัติเป็นพนักงาน AI จะไม่อ่านข้อความของคนนี้
               {pending.map(([id, who]) => (
-                <button key={id} className="secondary" onClick={() => confirm(`อนุมัติ ${who} เป็นพนักงาน?`) && act(() => call('POST', `/api/staff/${encodeURIComponent(id)}/approve`), `อนุมัติ ${who} แล้ว กดให้ AI อ่านใหม่ได้`)}>อนุมัติ {who}</button>
+                <button key={id} className="secondary" onClick={() => confirm(`อนุมัติ ${who} เป็นพนักงาน?`) && act(() => call('PATCH', `/api/staff/${encodeURIComponent(id)}`, { active: true }), `อนุมัติ ${who} แล้ว กดให้ AI อ่านใหม่ได้`)}>อนุมัติ {who}</button>
               ))}
             </div>
           )}

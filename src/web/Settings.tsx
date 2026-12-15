@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react'
 import { baht, call } from './lib'
 
 type Rate = { id: number; kind: 'rent' | 'daily_wage' | 'card_fee_pct'; amount: number; effectiveFromMonth: string; months: number[] | null }
+type Staff = { id: number; lineUserId: string; name: string; active: boolean }
 type Audit = { id: number; tableName: string; rowId: string; action: string; before: unknown; after: unknown; by: string; at: number }
 
 const KIND = { rent: 'ค่าเช่า (บาท/เดือน)', daily_wage: 'ค่าจ้าง (บาท/วัน)', card_fee_pct: 'ค่าธรรมเนียมบัตร (%)' }
-const TABLE = { daily_reports: 'ยอดขายรายวัน', purchase_bills: 'บิลซื้อ', expenses: 'ค่าใช้จ่าย', products: 'สินค้า', rate_settings: 'อัตรา' } as Record<string, string>
+const TABLE = { daily_reports: 'ยอดขายรายวัน', purchase_bills: 'บิลซื้อ', expenses: 'ค่าใช้จ่าย', products: 'สินค้า', rate_settings: 'อัตรา', staff: 'พนักงาน', sale_lines: 'รายการขาย' } as Record<string, string>
 const ACTION = { insert: 'เพิ่ม', update: 'แก้', delete: 'ลบ' } as Record<string, string>
 const MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
 
@@ -15,12 +16,14 @@ const brief = (v: unknown) => (v === null || v === undefined ? '' : JSON.stringi
 /** Rates the monthly report uses, and the history of every change made on the website. */
 export function Settings() {
   const [rates, setRates] = useState<Rate[] | null>(null)
+  const [people, setPeople] = useState<Staff[]>([])
   const [log, setLog] = useState<Audit[]>([])
   const [error, setError] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
 
   useEffect(() => {
     fetch('/api/rates').then(async (r) => (r.ok ? setRates(await r.json()) : setError('โหลดอัตราไม่สำเร็จ')))
+    fetch('/api/staff').then(async (r) => r.ok && setPeople(await r.json()))
     fetch('/api/audit').then(async (r) => r.ok && setLog(await r.json()))
   }, [version])
 
@@ -46,7 +49,7 @@ export function Settings() {
 
   return (
     <>
-      <header><div><p className="sub">ตั้งค่า</p><h1>อัตราและประวัติการแก้</h1></div></header>
+      <header><div><p className="sub">ตั้งค่า</p><h1>อัตรา พนักงาน และประวัติการแก้</h1></div></header>
       {error && <p role="alert" className="alert">{error}</p>}
 
       <div className="card">
@@ -76,6 +79,24 @@ export function Settings() {
           </fieldset>
           <button>เพิ่ม</button>
         </form>
+      </div>
+
+      <div className="card">
+        <h2>พนักงานในไลน์</h2>
+        {people.length === 0 ? <p className="sub">ยังไม่มีใครทักไลน์ร้าน</p> : (
+          <div className="scroll"><table>
+            <thead><tr><th>ชื่อในไลน์</th><th>สถานะ</th><th /></tr></thead>
+            <tbody>
+              {people.map((p) => (
+                <tr key={p.id}>
+                  <td>{p.name}</td><td>{p.active ? 'ส่งยอดได้' : 'รออนุมัติ / ปิดสิทธิ์'}</td>
+                  <td className="r"><button className="link" onClick={() => confirm(`${p.active ? 'ปิดสิทธิ์' : 'อนุมัติ'} ${p.name}?`) && run(() => call('PATCH', `/api/staff/${encodeURIComponent(p.lineUserId)}`, { active: !p.active }))}>{p.active ? 'ปิดสิทธิ์' : 'อนุมัติ'}</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        )}
+        <p className="note">ใครทักไลน์ร้านจะขึ้นที่นี่ ระบบอ่านยอดเฉพาะคนที่อนุมัติแล้ว</p>
       </div>
 
       <div className="card">

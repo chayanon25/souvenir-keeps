@@ -3,6 +3,7 @@ import { SELF } from 'cloudflare:test'
 import { describe, expect, it } from 'vitest'
 import { getDb } from '@/worker/db/client'
 import { seedBase } from '@/worker/db/seed'
+import { staff } from '@/worker/db/schema'
 
 const send = (method: string, path: string, body?: unknown) =>
   SELF.fetch(`https://x${path}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -75,5 +76,16 @@ describe('audit log', () => {
     const log = await (await SELF.fetch('https://x/api/audit')).json<{ tableName: string; action: string; before: unknown; after: unknown; by: string }[]>()
     expect(log.slice(0, 4).map((e) => `${e.tableName}:${e.action}`)).toEqual(['purchase_bills:delete', 'purchase_bills:insert', 'daily_reports:update', 'daily_reports:insert'])
     expect(log[2]).toMatchObject({ before: { sales: 1200 }, after: { sales: 900 }, by: 'dev' })
+  })
+})
+
+describe('staff', () => {
+  it('lists LINE senders and turns their access on and off', async () => {
+    await getDb(env.DB).insert(staff).values({ lineUserId: 'U-admin', name: 'น้อง', active: false })
+    expect((await (await send('GET', '/api/staff')).json<{ lineUserId: string }[]>()).some((s) => s.lineUserId === 'U-admin')).toBe(true)
+    expect(await (await send('PATCH', '/api/staff/U-admin', { active: true })).json()).toMatchObject({ active: true })
+    expect(await (await send('PATCH', '/api/staff/U-admin', { active: false })).json()).toMatchObject({ active: false })
+    expect((await send('PATCH', '/api/staff/U-admin', { active: 'yes' })).status).toBe(400)
+    expect((await send('PATCH', '/api/staff/U-none', { active: true })).status).toBe(404)
   })
 })

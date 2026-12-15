@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { asc, eq, inArray, sql } from 'drizzle-orm'
 import { canConfirmDay, totalsDifference } from '../domain/review'
 import { readerFor, readReport } from './ai'
 import { getDb } from './db/client'
@@ -114,11 +114,14 @@ export const review = new Hono<AppEnv>()
     const status = await readReport({ db: getDb(c.env.DB), images: c.env.IMAGES, reader }, Number(id))
     return c.json({ status })
   })
-  // Kept here so the confirm page can offer "approve" when a day holds messages from someone not yet approved
-  .post('/api/staff/:lineUserId/approve', async (c) => {
+  .get('/api/staff', async (c) => c.json(await getDb(c.env.DB).select().from(staff).orderBy(staff.createdAt)))
+  // Approve a LINE sender as staff, or take access away; the review page and settings both use it
+  .patch('/api/staff/:lineUserId', async (c) => {
+    const { active } = await body(c)
+    if (typeof active !== 'boolean') return c.json({ error: 'active ต้องเป็น true หรือ false' }, 400)
     const db = getDb(c.env.DB)
-    const [s] = await db.update(staff).set({ active: true }).where(and(eq(staff.lineUserId, c.req.param('lineUserId')), eq(staff.active, false))).returning()
-    if (!s) return c.json({ error: 'ไม่พบคนที่รออนุมัติ' }, 404)
-    await audit(db, c.get('email'), 'staff', s.id, 'update', { active: false }, { active: true })
+    const [s] = await db.update(staff).set({ active }).where(eq(staff.lineUserId, c.req.param('lineUserId'))).returning()
+    if (!s) return c.json({ error: 'ไม่พบคนนี้' }, 404)
+    await audit(db, c.get('email'), 'staff', s.id, 'update', { active: !active }, { active })
     return c.json(s)
   })
