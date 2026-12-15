@@ -12,6 +12,8 @@ const q = (v: string | number | boolean | null): string => {
   return `'${v.replace(/'/g, "''")}'`
 }
 
+/** Marks sale lines typed in on the website as a day total, so a later save replaces only them */
+export const WEB_NOTE = 'ยอดรวมที่เจ้าของกรอกในเว็บ'
 export const IMPORT_NOTE = 'นำเข้าจากรายงานเดือนเดิม'
 
 /**

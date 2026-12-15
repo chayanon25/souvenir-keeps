@@ -4,14 +4,15 @@ import { monthlyPnl } from '../domain/pnl'
 import { CATEGORY_CODES, nextCode } from '../domain/codes'
 import { completenessOf } from '../domain/product'
 import { clashes, type RateKind } from '../domain/rates'
-import { and, desc, eq, inArray, min } from 'drizzle-orm'
+import { and, desc, eq, min } from 'drizzle-orm'
 import { verifyAccessJwt } from './access'
 import { handleEvents, lineApi, verifySignature, type LineEvent } from './line'
+import { geminiReader, readReport, type SalesReader } from './ai'
 import { getDb } from './db/client'
 import { auditLog, categories, dailyReports, expenses, products, purchaseBills, rateSettings, saleLines, suppliers } from './db/schema'
 import type { Db } from './db/client'
 import { loadMonthInput } from './db/seed'
-import { IMPORT_NOTE } from './import/toSql'
+import { WEB_NOTE } from './import/toSql'
 
 export type Env = {
   DB: D1Database
@@ -23,13 +24,14 @@ export type Env = {
   /** Worker secrets (wrangler secret put); the webhook answers 503 until both are set */
   LINE_CHANNEL_SECRET?: string
   LINE_CHANNEL_TOKEN?: string
+  /** Worker secret; without it photos are kept and the day waits as "received" until the key is set */
+  GEMINI_API_KEY?: string
+  GEMINI_MODEL?: string
   /** Local dev and tests only (.dev.vars); never set in production */
   DEV_NO_AUTH?: string
 }
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/
-/** Marks sale lines typed in on the website as a day total, so a later save replaces only them */
-const WEB_NOTE = 'ยอดรวมที่เจ้าของกรอกในเว็บ'
 
 const isDate = (d: unknown): d is string =>
   typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d)
@@ -44,6 +46,10 @@ const RATE_KINDS: RateKind[] = ['rent', 'daily_wage', 'card_fee_pct']
 /** One row per change, so the owner can see what was edited after the fact. */
 async function audit(db: Db, by: string, tableName: string, rowId: string | number, action: 'insert' | 'update' | 'delete', before: unknown, after: unknown) {
   await db.insert(auditLog).values({ tableName, rowId: String(rowId), action, before: before ?? null, after: after ?? null, by, at: Date.now() })
+}
+
+export function readerFor(env: Env): SalesReader | null {
+  return env.GEMINI_API_KEY ? geminiReader(env.GEMINI_API_KEY, env.GEMINI_MODEL ?? 'gemini-3.8-flash') : null
 }
 
 function monthsBetween(from: string, to: string): string[] {
@@ -62,7 +68,11 @@ const app = new Hono<{ Bindings: Env; Variables: { email: string } }>()
     const raw = await c.req.text()
     if (!(await verifySignature(secret, raw, c.req.header('x-line-signature')))) return c.json({ error: 'bad signature' }, 401)
     const events = ((JSON.parse(raw) as { events?: LineEvent[] }).events ?? [])
-    await handleEvents({ db: getDb(c.env.DB), images: c.env.IMAGES, line: lineApi(token) }, events)
+    const db = getDb(c.env.DB)
+    const toRead = await handleEvents({ db, images: c.env.IMAGES, line: lineApi(token) }, events)
+    const reader = readerFor(c.env)
+    // Reply to LINE now; reading takes longer than LINE waits. Failures stay "parse_failed" for the cron to retry.
+    if (reader && toRead.length) c.executionCtx.waitUntil(Promise.all(toRead.map((id) => readReport({ db, images: c.env.IMAGES, reader }, id))))
     return c.json({ ok: true })
   })
   .use('/api/*', async (c, next) => {
@@ -125,7 +135,8 @@ const app = new Hono<{ Bindings: Env; Variables: { email: string } }>()
       .onConflictDoUpdate({ target: dailyReports.businessDate, set: { status: 'confirmed', writtenTotal: sales, confirmedAt: Date.now(), confirmedBy: 'owner' } })
       .returning({ id: dailyReports.id })
     await db.batch([
-      db.delete(saleLines).where(and(eq(saleLines.report, report!.id), inArray(saleLines.rawText, [WEB_NOTE, IMPORT_NOTE]))),
+      // A total typed by the owner replaces the whole day, including lines the AI read, so nothing is counted twice
+      db.delete(saleLines).where(eq(saleLines.report, report!.id)),
       db.insert(saleLines).values({ report: report!.id, rawText: WEB_NOTE, qty: 1, unitPrice: sales, lineTotal: sales, confidence: 100, resolvedBy: 'owner', needsReview: false }),
     ])
     await audit(db, c.get('email'), 'daily_reports', date, old ? 'update' : 'insert', old ? { sales: old.total } : null, { sales })
