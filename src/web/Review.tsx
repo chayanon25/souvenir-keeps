@@ -95,30 +95,25 @@ export function Review() {
             <div className="card">
               <h2>รายการที่อ่านได้</h2>
               {day.lines.length === 0 ? <p className="sub">ยังไม่มีรายการ {day.report.status === 'parse_failed' ? 'AI อ่านไม่สำเร็จ ลองกดอ่านใหม่' : ''}</p> : (
-                <div className="scroll"><table>
-                  <thead><tr><th>ที่เขียน</th><th>สินค้า</th><th className="r">จำนวน</th><th className="r">ราคา</th><th>จ่าย</th></tr></thead>
-                  <tbody>
-                    {day.lines.map((l) => {
-                      const firsts = l.candidates.map((c) => c.productId)
-                      const options = [...firsts.map(name).filter(Boolean), ...catalog.filter((p) => !firsts.includes(p.id))] as Product[]
-                      const save = (patch: Record<string, unknown>) => act(() => call('PATCH', `/api/sale-lines/${l.id}`, patch))
-                      return (
-                        <tr key={l.id} className={l.product === null ? 'needs' : ''}>
-                          <td>{l.rawText}{l.rawTextTh && <><br /><span className="sub">แปล: {l.rawTextTh}</span></>}<br /><span className="sub">{l.resolvedBy ? WHO[l.resolvedBy] : `ไม่แน่ใจ ${l.confidence}%`}</span></td>
-                          <td>
-                            <select aria-label={`สินค้าของ ${l.rawText}`} value={l.product ?? ''} onChange={(e) => save({ product: e.target.value ? Number(e.target.value) : null })}>
-                              <option value="">เลือกรหัส...</option>
-                              {options.map((p, i) => <option key={p.id} value={p.id}>{i < firsts.length ? '* ' : ''}{p.code} {p.name}{p.price !== null ? ` (${p.price})` : ''}</option>)}
-                            </select>
-                          </td>
-                          <td className="r"><input aria-label="จำนวน" className="mini" type="number" min={1} step={1} defaultValue={l.qty} onBlur={(e) => Number(e.target.value) !== l.qty && save({ qty: Number(e.target.value) })} /></td>
-                          <td className="r"><input aria-label="ราคาต่อชิ้น" className="mini" type="number" min={0} step={1} defaultValue={l.unitPrice} onBlur={(e) => Number(e.target.value) !== l.unitPrice && save({ unitPrice: Number(e.target.value) })} /></td>
-                          <td><select aria-label="ช่องทางจ่าย" value={l.paymentMethod} onChange={(e) => save({ paymentMethod: e.target.value })}>{Object.entries(PAY).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table></div>
+                <div className="lines">
+                  {day.lines.map((l) => {
+                    const firsts = l.candidates.map((c) => c.productId)
+                    const options = [...firsts.map(name).filter(Boolean), ...catalog.filter((p) => !firsts.includes(p.id))] as Product[]
+                    const save = (patch: Record<string, unknown>) => act(() => call('PATCH', `/api/sale-lines/${l.id}`, patch))
+                    return (
+                      <div key={l.id} className={`line${l.product === null ? ' needs' : ''}`}>
+                        <p className="written">{l.rawText}{l.rawTextTh && <span className="sub"> · แปล: {l.rawTextTh}</span>}<span className="sub"> · {l.resolvedBy ? WHO[l.resolvedBy] : `ไม่แน่ใจ ${l.confidence}%`}</span></p>
+                        <label>สินค้า<select aria-label={`สินค้าของ ${l.rawText}`} value={l.product ?? ''} onChange={(e) => save({ product: e.target.value ? Number(e.target.value) : null })}>
+                          <option value="">เลือกรหัส...</option>
+                          {options.map((p, i) => <option key={p.id} value={p.id}>{i < firsts.length ? '* ' : ''}{p.code} {p.name}{p.price !== null ? ` (${p.price})` : ''}</option>)}
+                        </select></label>
+                        <label>จำนวน<input aria-label="จำนวน" type="number" min={1} step={1} defaultValue={l.qty} onBlur={(e) => Number(e.target.value) !== l.qty && save({ qty: Number(e.target.value) })} /></label>
+                        <label>ราคา<input aria-label="ราคาต่อชิ้น" type="number" min={0} step={1} defaultValue={l.unitPrice} onBlur={(e) => Number(e.target.value) !== l.unitPrice && save({ unitPrice: Number(e.target.value) })} /></label>
+                        <label>จ่าย<select aria-label="ช่องทางจ่าย" value={l.paymentMethod} onChange={(e) => save({ paymentMethod: e.target.value })}>{Object.entries(PAY).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+                      </div>
+                    )
+                  })}
+                </div>
               )}
               <p className="note">* = ตัวเลือกที่ AI เสนอ · ไม่มีรหัสที่ตรง: เพิ่มสินค้าใหม่ในหน้าสินค้าก่อน แล้วกลับมาเลือก · ชื่อที่พนักงานเขียนจะถูกเก็บเป็นชื่อเล่นของรหัสที่เลือก</p>
 
