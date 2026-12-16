@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { MonthPnl } from '@/domain/pnl'
-import { baht, call, signed } from './lib'
+import { baht, call, signed, shrinkPhoto } from './lib'
 import { download, toCsv, type Cell } from './csv'
 import { Products } from './Products'
 import { Settings } from './Settings'
@@ -69,7 +69,8 @@ function EntryForms({ month, onChange, version }: { month: string; onChange: () 
           const file = e.currentTarget.files?.[0]
           const input = e.currentTarget
           if (file) run(async () => {
-            const r = await fetch('/api/bills/photo', { method: 'POST', headers: { 'content-type': file.type }, body: file })
+            const photo = await shrinkPhoto(file)
+            const r = await fetch('/api/bills/photo', { method: 'POST', headers: { 'content-type': photo.type }, body: photo })
             const d = (await r.json().catch(() => ({}))) as { error?: string }
             input.value = ''
             if (!r.ok) throw new Error(d.error ?? 'อัปโหลดไม่สำเร็จ')
