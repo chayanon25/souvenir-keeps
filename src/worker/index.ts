@@ -16,7 +16,7 @@ import { backup, notifyOwner } from './cron'
 const CRON_MORNING_NOTICE = '0 1 * * *' // 08:00 Thai time, after the Mac's night read
 const CRON_WEEKLY_BACKUP = '0 20 * * 6' // Sunday 03:00 Thai time
 import { getDb } from './db/client'
-import { auditLog, billLines, categories, images, monthClosings, dailyReports, expenses, products, purchaseBills, rateSettings, saleLines, stockCounts, suppliers } from './db/schema'
+import { auditLog, billLines, categories, images, monthClosings, dailyReports, expenses, products, purchaseBills, purchaseLines, rateSettings, saleLines, selfMadeCosts, stockCounts, stockMovements, suppliers } from './db/schema'
 import { loadMonthInput } from './db/seed'
 import { BILL_UNREAD, WEB_NOTE } from './import/toSql'
 
@@ -377,6 +377,27 @@ export const app = new Hono<AppEnv>()
     } catch {
       return c.json({ error: 'ไม่พบแหล่งซื้อนี้' }, 400)
     }
+  })
+  .delete('/api/products/:id', async (c) => {
+    const id = c.req.param('id')
+    if (!isId(id)) return c.json({ error: 'bad id' }, 400)
+    const db = getDb(c.env.DB)
+    const pid = Number(id)
+    const [old] = await db.select().from(products).where(eq(products.id, pid))
+    if (!old) return c.json({ error: 'ไม่พบสินค้า' }, 404)
+    // Sales, bills and stock history must keep pointing at their product, so only never-used products can go
+    const used = await Promise.all([
+      db.$count(saleLines, eq(saleLines.product, pid)), db.$count(billLines, eq(billLines.product, pid)), db.$count(purchaseLines, eq(purchaseLines.product, pid)),
+      db.$count(stockCounts, eq(stockCounts.product, pid)), db.$count(stockMovements, eq(stockMovements.product, pid)), db.$count(selfMadeCosts, eq(selfMadeCosts.product, pid)),
+    ])
+    if (used.some(Boolean)) return c.json({ error: `${old.code} มีในยอดขาย บิล หรือการนับสต็อกแล้ว ลบไม่ได้ ให้เอาติ๊ก "ยังขายอยู่" ออกแทน` }, 409)
+    const photos = await db.select().from(images).where(and(eq(images.productId, pid), eq(images.source, 'product_upload')))
+    if (photos.length) await db.delete(images).where(and(eq(images.productId, pid), eq(images.source, 'product_upload')))
+    await db.update(images).set({ productId: null }).where(eq(images.productId, pid))
+    await db.delete(products).where(eq(products.id, pid))
+    await Promise.all(photos.map((p) => c.env.IMAGES.delete(p.storagePath)))
+    await audit(db, c.get('email'), 'products', pid, 'delete', old, null)
+    return c.json({ ok: true })
   })
   .get('/api/rates', async (c) => c.json(await getDb(c.env.DB).select().from(rateSettings).orderBy(rateSettings.kind, rateSettings.effectiveFromMonth)))
   .post('/api/rates', async (c) => {
