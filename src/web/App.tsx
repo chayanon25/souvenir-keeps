@@ -3,6 +3,7 @@ import type { MonthPnl } from '@/domain/pnl'
 import { baht, call, signed, shrinkPhoto } from './lib'
 import { download, toCsv, type Cell } from './csv'
 import { Products } from './Products'
+import { Stock } from './Stock'
 import { Settings } from './Settings'
 import { Today } from './Today'
 import { Review } from './Review'
@@ -13,7 +14,7 @@ function thisMonth() {
 }
 
 
-type Entries = { bills: { id: number; date: string; vendor: string; total: number; hasReceipt: boolean; status: string; imageIds: number[] }[]; expenses: { id: number; date: string; amount: number; note: string | null }[] }
+type Entries = { bills: { id: number; date: string; vendor: string; total: number; hasReceipt: boolean; status: string; imageIds: number[]; lines: { id: number; rawText: string; product: number | null; qty: number; unitCost: number }[] }[]; expenses: { id: number; date: string; amount: number; note: string | null }[] }
 
 const dayOf = (d: string) => Number(d.slice(8))
 
@@ -21,12 +22,22 @@ const dayOf = (d: string) => Number(d.slice(8))
 function EntryForms({ month, onChange, version }: { month: string; onChange: () => void; version: number }) {
   const [entries, setEntries] = useState<Entries | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [codes, setCodes] = useState<{ id: number; code: string; name: string }[]>([])
+  const [extra, setExtra] = useState<Record<number, number>>({})
   const today = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
   const defaultDate = today.startsWith(month) ? today : `${month}-01`
 
   useEffect(() => {
     fetch(`/api/months/${month}/entries`).then(async (r) => r.ok && setEntries(await r.json()))
   }, [month, version])
+  useEffect(() => {
+    fetch('/api/products').then(async (r) => r.ok && setCodes((await r.json() as { products: { id: number; code: string; name: string; active: boolean }[] }).products.filter((p) => p.active)))
+  }, [])
+  // Bill lines from the form: rows with no qty are skipped
+  const linesOf = (f: HTMLFormElement, n: number) => Array.from({ length: n }, (_, i) => {
+    const v = (k: string) => (f.elements.namedItem(`${k}${i}`) as HTMLInputElement).value.trim()
+    return v('q') === '' ? null : { rawText: v('t'), product: v('p') === '' ? null : Number(v('p')), qty: Number(v('q')), unitCost: Number(v('u') || 0) }
+  }).filter((l) => l !== null)
 
   const run = (job: () => Promise<unknown>) => async (e?: React.FormEvent<HTMLFormElement>) => {
     e?.preventDefault()
@@ -81,13 +92,31 @@ function EntryForms({ month, onChange, version }: { month: string; onChange: () 
         <div className="scroll"><table><tbody>
           {entries.bills.map((b) => b.status === 'draft' ? (
             <tr key={b.id}><td colSpan={4}>
-              <form className="row" onSubmit={(e) => { const f = e; return run(() => call('PUT', `/api/bills/${b.id}`, { date: field(f, 'date').value, vendor: field(f, 'vendor').value, total: Number(field(f, 'total').value), hasReceipt: field(f, 'receipt').checked }))(e) }}>
+              <form className="row" onSubmit={(e) => { const f = e; const n = b.lines.length + (extra[b.id] ?? 0); return run(() => call('PUT', `/api/bills/${b.id}`, { date: field(f, 'date').value, vendor: field(f, 'vendor').value, total: Number(field(f, 'total').value), hasReceipt: field(f, 'receipt').checked, lines: linesOf(f.currentTarget, n) }))(e) }}>
                 <strong>ร่าง ยังไม่นับ</strong>
                 {b.imageIds.map((i) => <a key={i} href={`/api/images/${i}`} target="_blank" rel="noreferrer">ดูรูป</a>)}
                 <label>วันที่<input name="date" type="date" required defaultValue={b.date} /></label>
                 <label>ร้านที่ซื้อ<input name="vendor" required defaultValue={b.vendor === '(รออ่าน)' ? '' : b.vendor} placeholder="รอ Claude อ่าน" /></label>
                 <label>ยอดเงิน (บาท)<input name="total" type="number" inputMode="numeric" min={0} step={1} required defaultValue={b.vendor === '(รออ่าน)' ? '' : b.total} /></label>
                 <label className="check"><input name="receipt" type="checkbox" defaultChecked={b.hasReceipt} />มีบิล</label>
+                <div className="scroll" style={{ flexBasis: '100%' }}><table>
+                  <thead><tr><th>รายการในบิล</th><th>รหัส</th><th className="r">จำนวน</th><th className="r">ทุน/ชิ้น</th></tr></thead>
+                  <tbody>
+                    {[...b.lines, ...Array.from({ length: extra[b.id] ?? 0 }, () => null)].map((l, i) => (
+                      <tr key={i}>
+                        <td><input name={`t${i}`} defaultValue={l?.rawText ?? ''} aria-label="รายการ" /></td>
+                        <td><select name={`p${i}`} defaultValue={l?.product ?? ''} aria-label="รหัสสินค้า">
+                          <option value="">ไม่นับสต็อก</option>
+                          {codes.map((p) => <option key={p.id} value={p.id}>{p.code} {p.name}</option>)}
+                        </select></td>
+                        <td className="r"><input name={`q${i}`} type="number" inputMode="numeric" min={1} step={1} defaultValue={l?.qty ?? ''} aria-label="จำนวน" style={{ width: '5rem' }} /></td>
+                        <td className="r"><input name={`u${i}`} type="number" inputMode="numeric" min={0} step={1} defaultValue={l?.unitCost ?? ''} aria-label="ทุนต่อชิ้น" style={{ width: '6rem' }} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="note">ลบจำนวนออก = ไม่เอาบรรทัดนั้น · รายการรวม {baht(b.lines.reduce((t, l) => t + l.qty * l.unitCost, 0))} บาท (ตามที่ Claude อ่าน) · ทุนจะเติมให้สินค้าที่ยังไม่มีทุน</p></div>
+                <button type="button" className="secondary" onClick={() => setExtra((x) => ({ ...x, [b.id]: (x[b.id] ?? 0) + 1 }))}>เพิ่มบรรทัด</button>
                 <button>ยืนยัน</button>
                 <button type="button" className="link" onClick={() => remove('บิล', `/api/bills/${b.id}`)()}>ลบ</button>
               </form>
@@ -291,6 +320,7 @@ const PAGES = [
   { hash: '#/review', label: 'รอตรวจ', match: (h: string) => h === '#/review' },
   { hash: '#/month', label: 'รายงานเดือน', match: (h: string) => h.startsWith('#/month') },
   { hash: '#/products', label: 'สินค้า', match: (h: string) => h === '#/products' },
+  { hash: '#/stock', label: 'สต็อก', match: (h: string) => h === '#/stock' },
   { hash: '#/settings', label: 'ตั้งค่า', match: (h: string) => h === '#/settings' },
 ]
 
@@ -324,6 +354,7 @@ export function App() {
         {page === '#/month' && <MonthReport month={month ?? thisMonth()} setMonth={(m) => (location.hash = `#/month/${m}`)} />}
         {page === '#/review' && <Review />}
         {page === '#/products' && <Products />}
+        {page === '#/stock' && <Stock />}
         {page === '#/settings' && <Settings />}
         {page === '#/' && <Today><Overview /></Today>}
       </main>

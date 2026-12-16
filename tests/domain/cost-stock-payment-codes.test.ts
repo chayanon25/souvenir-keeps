@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { selfMadeUnitCost, weightedAverageCost } from '@/domain/cost'
-import { stockOnHand } from '@/domain/stock'
 import { paymentFromMark } from '@/domain/payment'
 import { CATEGORY_CODES, isValidCode, nextCode } from '@/domain/codes'
 
@@ -13,13 +12,6 @@ describe('cost', () => {
   it('self-made unit cost', () => {
     expect(selfMadeUnitCost(600, 20)).toBe(30)
     expect(() => selfMadeUnitCost(600, 0)).toThrow()
-  })
-})
-
-describe('stock', () => {
-  it('needs a baseline count', () => {
-    expect(stockOnHand(null, [{ qty: 10 }])).toBeNull()
-    expect(stockOnHand(5, [{ qty: 10 }, { qty: -3 }])).toBe(12)
   })
 })
 

@@ -108,6 +108,13 @@ export function productsToSql(products: ImportProduct[]): string {
 export const BILL_UNREAD = '(รออ่าน)'
 
 /** SQL that fills a draft bill with what Claude read from its photo. It stays a draft until the owner confirms; a confirmed bill is never touched. */
-export function billReadToSql(billId: number, read: { billDate: string; vendor: string; total: number; hasReceipt: boolean }): string {
-  return `UPDATE purchase_bills SET bill_date = ${q(read.billDate)}, paid_month = ${q(read.billDate.slice(0, 7))}, vendor = ${q(read.vendor)}, total = ${q(read.total)}, has_receipt = ${q(read.hasReceipt)}, note = 'Claude อ่านจากรูป' WHERE id = ${q(billId)} AND status = 'draft';\n`
+export type BillReadLine = { text: string; code: string | null; qty: number; unitCost: number }
+export function billReadToSql(billId: number, read: { billDate: string; vendor: string; total: number; hasReceipt: boolean; lines?: BillReadLine[] }): string {
+  const draft = `(SELECT status FROM purchase_bills WHERE id = ${q(billId)}) = 'draft'`
+  // Lines first, while the bill is still a draft; an unknown code becomes no product
+  const lines = read.lines
+    ? `DELETE FROM bill_lines WHERE bill = ${q(billId)} AND ${draft};\n` +
+      read.lines.map((l) => `INSERT INTO bill_lines (bill, product, raw_text, qty, unit_cost) SELECT ${q(billId)}, (SELECT id FROM products WHERE code = ${q(l.code)}), ${q(l.text)}, ${q(l.qty)}, ${q(l.unitCost)} WHERE ${draft};\n`).join('')
+    : ''
+  return lines + `UPDATE purchase_bills SET bill_date = ${q(read.billDate)}, paid_month = ${q(read.billDate.slice(0, 7))}, vendor = ${q(read.vendor)}, total = ${q(read.total)}, has_receipt = ${q(read.hasReceipt)}, note = 'Claude อ่านจากรูป' WHERE id = ${q(billId)} AND status = 'draft';\n`
 }
