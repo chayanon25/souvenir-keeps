@@ -10,7 +10,7 @@ type Message = { id: number; type: 'text' | 'image'; text: string | null; imageI
 type Day = { report: { id: number; businessDate: string; status: string; writtenTotal: number | null }; lines: Line[]; messages: Message[]; difference: number | null; canConfirm: boolean }
 type Product = { id: number; code: string; name: string; price: number | null; active: boolean }
 
-const STATUS: Record<string, string> = { received: 'รอ AI อ่าน', parsed: 'อ่านแล้ว', parse_failed: 'อ่านไม่สำเร็จ', pending_review: 'รอตรวจ' }
+const STATUS: Record<string, string> = { received: 'รออ่านรูป', parsed: 'อ่านแล้ว', parse_failed: 'อ่านไม่สำเร็จ', pending_review: 'รอตรวจ' }
 const PAY = { cash: 'เงินสด', transfer: 'โอน', card: 'บัตร' }
 const WHO = { ai: 'AI ระบุ', staff: 'พนักงานยืนยัน', owner: 'เจ้าของเลือก' }
 const dayLabel = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('th-TH', { weekday: 'short', day: 'numeric', month: 'short' })
@@ -134,7 +134,7 @@ export function Review() {
 
               <div className="actions">
                 <button className="primary" disabled={!day.canConfirm} onClick={() => (day.difference ? confirm(`ผลรวมต่างจากสมุด ${baht(day.difference)} บาท ยืนยันตามรายการที่อ่านได้?`) && confirmDay(true) : confirmDay())}>ยืนยันทั้งวัน</button>
-                <button className="secondary" onClick={() => act(() => call('POST', `/api/review/${day.report.id}/reread`), 'อ่านใหม่แล้ว')}>ให้ AI อ่านใหม่</button>
+                <button className="secondary" onClick={() => act(async () => { const r = await call<{ status: string }>('POST', `/api/review/${day.report.id}/reread`); return r }, 'ส่งกลับไปอ่านใหม่แล้ว (ถ้าใช้ Mac จะอ่านรอบกลางคืน)')}>อ่านใหม่</button>
                 <button className="secondary" onClick={() => confirm('บันทึกว่าวันนี้ร้านปิด? ไม่คิดค่าจ้าง') && act(async () => { await call('POST', `/api/review/${day.report.id}/closed`); setOpenId(null) }, 'บันทึกว่าร้านปิดแล้ว')}>ร้านปิดวันนี้</button>
               </div>
               {!day.canConfirm && <p className="note">ยืนยันได้เมื่อทุกรายการมีรหัสสินค้าแล้ว</p>}
