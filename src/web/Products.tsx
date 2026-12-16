@@ -69,7 +69,8 @@ export function Products() {
       {notice && <p role="status" className="ok">{notice}</p>}
 
       {editing ? (
-        <div className="card">
+        // key: a fresh form per product, else React reuses the add form's select and keeps its old value
+        <div className="card" key={editing.id}>
           <h2>แก้ {editing.code}</h2>
           <form className="row" onSubmit={(e) => save(e, async (f) => {
             await call('PATCH', `/api/products/${editing.id}`, {
@@ -94,6 +95,7 @@ export function Products() {
             <label className="check"><input name="active" type="checkbox" defaultChecked={editing.active} />ยังขายอยู่</label>
             <button>บันทึก</button>
             <button type="button" className="secondary" onClick={() => setEditing(null)}>ยกเลิก</button>
+            <button type="button" className="danger" onClick={() => confirm(`ลบ ${editing.code} ${editing.name}? รูปสินค้าจะถูกลบด้วย ลบแล้วกู้คืนไม่ได้`) && act(async () => { await call('DELETE', `/api/products/${editing.id}`); setEditing(null) }, `ลบ ${editing.code} แล้ว`)}>ลบสินค้า</button>
           </form>
           <p className="note">เปลี่ยนหมวดแล้วสินค้าจะได้รหัสใหม่ของหมวดนั้น รหัสเดิมเก็บไว้ในชื่อเล่น จึงไม่ถูกใช้ซ้ำ และใบจดเก่ายังอ่านตรง</p>
           <h3>รูปสินค้า</h3>

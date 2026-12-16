@@ -70,6 +70,8 @@ button.link { background: none; border: 0; color: var(--orgtx); font: inherit; c
 
 .tools { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: end; }
 button.secondary, form.row button.secondary { min-height: 44px; padding: 0 1rem; border: 1.5px solid var(--tealtx); border-radius: 10px; background: transparent; color: var(--tealtx); font: inherit; font-weight: 600; cursor: pointer; }
+button.danger { min-height: 44px; padding: 0 1rem; border: 1.5px solid var(--orgtx); border-radius: 10px; background: transparent; color: var(--orgtx); font: inherit; font-weight: 600; cursor: pointer; margin-left: auto; }
+button.danger:hover { background: var(--orgsoft); }
 button.secondary:hover { background: var(--foam); }
 td.num { white-space: nowrap; }
 fieldset.months { display: flex; flex-wrap: wrap; gap: 4px 18px; }

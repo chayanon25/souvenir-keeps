@@ -45,6 +45,18 @@ describe('products', () => {
     expect((await send('PATCH', `/api/products/${a.id}`, { category: 'ZZ' })).status).toBe(400)
   })
 
+  it('deletes a product that was never used, refuses one with stock or sales history', async () => {
+    await seedBase(getDb(env.DB))
+    const a = await (await send('POST', '/api/products', { category: 'WD', name: 'ลบได้' })).json<Product>()
+    expect((await send('DELETE', `/api/products/${a.id}`)).status).toBe(200)
+    const list = await (await SELF.fetch('https://x/api/products')).json<{ products: Product[] }>()
+    expect(list.products.some((p) => p.id === a.id)).toBe(false)
+    const b = await (await send('POST', '/api/products', { category: 'WD', name: 'นับสต็อกแล้ว' })).json<Product>()
+    expect((await send('POST', '/api/stock/counts', { date: '2026-12-01', counts: [{ product: b.id, qty: 3 }] })).status).toBe(200)
+    expect((await send('DELETE', `/api/products/${b.id}`)).status).toBe(409)
+    expect((await send('DELETE', '/api/products/99999')).status).toBe(404)
+  })
+
   it('rejects a missing name, unknown category, bad price, or unknown product', async () => {
     await seedBase(getDb(env.DB))
     expect((await send('POST', '/api/products', { category: 'BR', name: ' ' })).status).toBe(400)
