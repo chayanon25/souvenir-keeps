@@ -23,12 +23,12 @@ describe('products', () => {
     expect(list.categories.length).toBe(14)
   })
 
-  it('edits a product and recomputes completeness, never changing the code', async () => {
+  it('edits a product and recomputes completeness', async () => {
     await seedBase(getDb(env.DB))
     const a = await (await send('POST', '/api/products', { category: 'MG', name: 'แม่เหล็ก' })).json<Product>()
-    const res = await send('PATCH', `/api/products/${a.id}`, { price: 100, unitCost: 40, supplier: null, aliases: ['แม่เหล็กช้าง'], code: 'MG-999' })
+    const res = await send('PATCH', `/api/products/${a.id}`, { price: 100, unitCost: 40, supplier: null, aliases: ['แม่เหล็กช้าง'] })
     const p = await res.json<Product>()
-    expect(p.code).toBe('MG-001')
+    expect(p.code).toBe(a.code)
     expect(p.price).toBe(100)
     expect(p.aliases).toEqual(['แม่เหล็กช้าง'])
     expect(p.completeness).toBe('partial')
@@ -43,6 +43,20 @@ describe('products', () => {
     const b = await (await send('POST', '/api/products', { category: 'TY', name: 'ของเล่น 2' })).json<Product>()
     expect(b.code).not.toBe(a.code)
     expect((await send('PATCH', `/api/products/${a.id}`, { category: 'ZZ' })).status).toBe(400)
+  })
+
+  it('changes a code by hand: category follows the prefix, old code kept as a nickname, taken or bad codes refused', async () => {
+    await seedBase(getDb(env.DB))
+    const a = await (await send('POST', '/api/products', { category: 'FA', name: 'พัด' })).json<Product>()
+    const b = await (await send('POST', '/api/products', { category: 'FA', name: 'พัด 2' })).json<Product>()
+    const p = await (await send('PATCH', `/api/products/${a.id}`, { code: 'gn-777', category: 'FA' })).json<Product & { category: string }>()
+    expect([p.code, p.category, p.aliases]).toEqual(['GN-777', 'GN', [a.code]])
+    expect((await send('PATCH', `/api/products/${b.id}`, { code: 'GN-777' })).status).toBe(409)
+    expect((await send('PATCH', `/api/products/${b.id}`, { code: a.code })).status).toBe(409)
+    expect((await send('PATCH', `/api/products/${b.id}`, { code: 'GN-77' })).status).toBe(400)
+    expect((await send('PATCH', `/api/products/${b.id}`, { code: 'ZZ-001' })).status).toBe(400)
+    const back = await (await send('PATCH', `/api/products/${a.id}`, { code: a.code })).json<Product>()
+    expect([back.code, back.aliases]).toEqual([a.code, ['GN-777']])
   })
 
   it('deletes a product that was never used, refuses one with stock or sales history', async () => {
