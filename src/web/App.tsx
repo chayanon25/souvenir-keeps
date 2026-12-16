@@ -7,6 +7,7 @@ import { Stock } from './Stock'
 import { Settings } from './Settings'
 import { Today } from './Today'
 import { Review } from './Review'
+import { Icon, Sea } from './Sea'
 
 
 function thisMonth() {
@@ -17,6 +18,7 @@ function thisMonth() {
 type Entries = { bills: { id: number; date: string; vendor: string; total: number; hasReceipt: boolean; status: string; imageIds: number[]; lines: { id: number; rawText: string; product: number | null; qty: number; unitCost: number }[] }[]; expenses: { id: number; date: string; amount: number; note: string | null }[] }
 
 const dayOf = (d: string) => Number(d.slice(8))
+const shiftMonth = (m: string, n: number) => { const d = new Date(`${m}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7) }
 
 /** Forms for the owner to type in day totals, purchase bills and other expenses for one month. */
 function EntryForms({ month, onChange, version }: { month: string; onChange: () => void; version: number }) {
@@ -199,42 +201,39 @@ function MonthReport({ month, setMonth }: { month: string; setMonth: (m: string)
 
   return (
       <>
-        <header>
-          <div><p className="sub">สรุปกำไร/ขาดทุน{data?.closed ? ' · ปิดเดือนแล้ว' : ''}</p><h1>{label}</h1></div>
-          <div className="tools">
-            <label className="sub">เลือกเดือน<br /><input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
-            {data && <button className="secondary" onClick={() => print()}>PDF / พิมพ์</button>}
-            {data && <button className="secondary" onClick={() => exportCsv(data, summary)}>Excel (CSV)</button>}
+        <Sea eyebrow={`รายงานเดือน${data?.closed ? ' · ปิดเดือนแล้ว' : ''}`} title={label} kpiLabel="ผลเดือนนี้"
+          kpi={data ? (data.profit < 0 ? `ขาดทุน ${baht(-data.profit)}` : `กำไร ${baht(data.profit)}`) : undefined} loss={!!data && data.profit < 0}>
+          <div className="sea-nav">
+            <button onClick={() => setMonth(shiftMonth(month, -1))} aria-label="เดือนก่อน"><Icon name="left" /></button>
+            <input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} aria-label="เลือกเดือน" />
+            <button onClick={() => setMonth(shiftMonth(month, 1))} aria-label="เดือนถัดไป"><Icon name="right" /></button>
+            {data && <button onClick={() => print()}>PDF / พิมพ์</button>}
+            {data && <button onClick={() => exportCsv(data, summary)}>Excel (CSV)</button>}
             {data && (data.closed
-              ? <button className="secondary" onClick={() => { const reason = prompt('เหตุผลที่เปิดเดือนเพื่อแก้'); if (reason) toggleClose(`/api/months/${month}/reopen`, { reason }) }}>เปิดเดือนเพื่อแก้</button>
-              : <button onClick={() => confirm(`ปิดเดือน ${label}? หลังปิดจะแก้ยอดเดือนนี้ไม่ได้จนกว่าจะเปิดใหม่`) && toggleClose(`/api/months/${month}/close`)}>ปิดเดือน</button>)}
+              ? <button onClick={() => { const reason = prompt('เหตุผลที่เปิดเดือนเพื่อแก้'); if (reason) toggleClose(`/api/months/${month}/reopen`, { reason }) }}>เปิดเดือนเพื่อแก้</button>
+              : <button className="solid" onClick={() => confirm(`ปิดเดือน ${label}? หลังปิดจะแก้ยอดเดือนนี้ไม่ได้จนกว่าจะเปิดใหม่`) && toggleClose(`/api/months/${month}/close`)}>ปิดเดือน</button>)}
           </div>
-        </header>
+        </Sea>
 
         {error && <p role="alert" className="alert">{error}</p>}
         {!data && !error && <p className="sub">กำลังโหลด...</p>}
 
         {data && (
           <>
-            <div className="grid">
-              <div className="card kpi hero"><p>กำไร/ขาดทุน</p><div className="big">{signed(data.profit)}</div></div>
-              <div className="card kpi"><p>ยอดขายรวม</p><div className="big">{baht(data.sales)}</div><p>เปิด {data.daily.openDays} วัน</p></div>
-              <div className="card kpi"><p>ก่อนหักค่าซื้อสินค้า</p><div className="big">{signed(data.beforePurchases)}</div></div>
-              <div className="card kpi"><p>วันที่ติดลบ</p><div className={`big ${data.daily.negativeDays ? 'neg' : ''}`}>{data.daily.negativeDays}</div><p>รวม {baht(data.daily.negativeSum)} บาท</p></div>
+            <div className="cols">
+              <div className="card">
+                <h2>มาจากไหน</h2>
+                <table><tbody>
+                  {summary.map(([text, n, bold]) => (
+                    <tr key={text} className={bold ? 'total' : ''}><td>{text}</td><td className={`r num ${n < 0 ? 'neg' : ''}`}>{baht(n)}</td></tr>
+                  ))}
+                </tbody></table>
+              </div>
+              <div className="card tip"><Icon name="info" /><div>ถ้าไม่นับค่าซื้อสินค้า เดือนนี้{data.beforePurchases < 0 ? 'ขาดทุน' : 'เหลือ'} <b>{baht(Math.abs(data.beforePurchases))}</b> บาท ค่าซื้อสินค้านับตามเดือนที่จ่ายเงิน เดือนที่ซื้อของมาตุนเยอะจะดูกำไรน้อยกว่าความจริง</div></div>
             </div>
 
-            <div className="card">
-              <h2>สรุป</h2>
-              <table><tbody>
-                {summary.map(([text, n, bold]) => (
-                  <tr key={text} className={bold ? 'total' : ''}><td>{text}</td><td className={`r num ${bold && n < 0 ? 'neg' : ''}`}>{baht(n)}</td></tr>
-                ))}
-              </tbody></table>
-              <p className="note">ค่าซื้อสินค้านับตามเดือนที่จ่ายเงิน เดือนที่ซื้อของมาตุนเยอะจะดูกำไรน้อยกว่าความจริง ให้ดูยอดก่อนหักค่าซื้อสินค้าประกอบ</p>
-            </div>
-
-            <div className="card">
-              <h2>ยอดขายรายวัน</h2>
+            <details className="card">
+              <summary>ยอดขายรายวัน · {data.daily.openDays} วัน{data.daily.negativeDays ? ` · ติดลบ ${data.daily.negativeDays} วัน รวม ${baht(data.daily.negativeSum)} บาท` : ''}</summary>
               {data.daily.rows.length === 0 ? (
                 <p className="sub">ยังไม่มีวันที่ยืนยันในเดือนนี้</p>
               ) : (
@@ -253,7 +252,7 @@ function MonthReport({ month, setMonth }: { month: string; setMonth: (m: string)
                 </table></div>
               )}
               <p className="note">วันที่ไม่มีรายงาน = ร้านปิด ไม่คิดค่าจ้าง</p>
-            </div>
+            </details>
           </>
         )}
         {(data || error) && !data?.closed && <EntryForms month={month} version={version} onChange={() => setVersion((v) => v + 1)} />}
@@ -316,47 +315,58 @@ function useHash() {
 }
 
 const PAGES = [
-  { hash: '#/', label: 'วันนี้', match: (h: string) => h === '' || h === '#/' },
-  { hash: '#/review', label: 'รอตรวจ', match: (h: string) => h === '#/review' },
-  { hash: '#/month', label: 'รายงานเดือน', match: (h: string) => h.startsWith('#/month') },
-  { hash: '#/products', label: 'สินค้า', match: (h: string) => h === '#/products' },
-  { hash: '#/stock', label: 'สต็อก', match: (h: string) => h === '#/stock' },
-  { hash: '#/settings', label: 'ตั้งค่า', match: (h: string) => h === '#/settings' },
-]
+  { hash: '#/', label: 'หน้าแรก', icon: 'home', match: (h: string) => h === '' || h === '#/' || h === '#/review' },
+  { hash: '#/month', label: 'รายงานเดือน', icon: 'chart', match: (h: string) => h.startsWith('#/month') },
+  { hash: '#/products', label: 'สินค้า', icon: 'box', match: (h: string) => h === '#/products' || h === '#/stock' },
+  { hash: '#/settings', label: 'ตั้งค่า', icon: 'sliders', match: (h: string) => h === '#/settings' },
+] as const
 
 function useTheme() {
-  const [dark, setDark] = useState(() => localStorage.getItem('theme') === 'dark')
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', dark)
-    localStorage.setItem('theme', dark ? 'dark' : 'light')
-  }, [dark])
-  return [dark, () => setDark((d) => !d)] as const
+  const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'))
+  const set = (d: boolean) => {
+    document.documentElement.classList.toggle('dark', d)
+    localStorage.setItem('theme', d ? 'dark' : 'light')
+    setDark(d)
+  }
+  return [dark, set] as const
 }
 
 export function App() {
   const hash = useHash()
-  const [dark, toggleTheme] = useTheme()
+  const [dark, setDark] = useTheme()
+  const [waiting, setWaiting] = useState(0)
+  useEffect(() => {
+    fetch('/api/review').then(async (r) => r.ok && setWaiting(((await r.json()) as unknown[]).length)).catch(() => {})
+  }, [hash])
   const month = /^#\/month\/(\d{4}-\d{2})$/.exec(hash)?.[1]
   const page = PAGES.find((p) => p.match(hash))?.hash ?? '#/'
   return (
     <div className="app">
       <aside>
-        <div className="brand"><b>Souvenir Keeps</b><span>หลังบ้านร้าน · ยาง ภูเก็ต</span></div>
-        <nav>
+        <div className="brand"><b>Souvenir Keeps</b><span>หลังร้าน · ยาง ภูเก็ต</span></div>
+        <nav aria-label="เมนูหลัก">
           {PAGES.map((p) => {
             const on = p.hash === page
-            return <a key={p.hash} href={p.hash === '#/month' ? `#/month/${month ?? thisMonth()}` : p.hash} className={on ? 'on' : ''} aria-current={on ? 'page' : undefined}>{p.label}</a>
+            return (
+              <a key={p.hash} href={p.hash === '#/month' ? `#/month/${month ?? thisMonth()}` : p.hash} className={on ? 'on' : ''} aria-current={on ? 'page' : undefined}>
+                <Icon name={p.icon} />{p.label}
+                {p.hash === '#/' && waiting > 0 && <span className="count" aria-label={`${waiting} วันรอตรวจ`}>{waiting}</span>}
+              </a>
+            )
           })}
         </nav>
-        <button className="theme" onClick={toggleTheme} aria-pressed={dark}>{dark ? 'ธีมสว่าง' : 'ธีมมืด'}</button>
+        <div className="theme" role="group" aria-label="โหมดสี">
+          <button aria-pressed={!dark} onClick={() => setDark(false)}><Icon name="sun" />สว่าง</button>
+          <button aria-pressed={dark} onClick={() => setDark(true)}><Icon name="moon" />มืด</button>
+        </div>
       </aside>
       <main>
         {page === '#/month' && <MonthReport month={month ?? thisMonth()} setMonth={(m) => (location.hash = `#/month/${m}`)} />}
-        {page === '#/review' && <Review />}
-        {page === '#/products' && <Products />}
-        {page === '#/stock' && <Stock />}
+        {hash === '#/review' && <Review />}
+        {hash === '#/products' && <Products />}
+        {hash === '#/stock' && <Stock />}
         {page === '#/settings' && <Settings />}
-        {page === '#/' && <Today><Overview /></Today>}
+        {page === '#/' && hash !== '#/review' && <Today><Overview /></Today>}
       </main>
     </div>
   )

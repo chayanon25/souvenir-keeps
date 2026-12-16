@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { missingFields } from '@/domain/product'
 import { baht, call, numOrNull, shrinkPhoto } from './lib'
+import { Sea, ShopTabs } from './Sea'
 
 type Product = {
   id: number; code: string; category: string; name: string; nameEn: string | null; aliases: string[]
@@ -63,7 +64,7 @@ export function Products() {
 
   return (
     <>
-      <header><div><p className="sub">รหัสสินค้า</p><h1>สินค้า</h1></div></header>
+      <Sea eyebrow="รหัสสินค้า" title="สินค้า" kpiLabel="รหัสที่ยังขาย" kpi={String(data.products.filter((p) => p.active).length)}><ShopTabs on="products" /></Sea>
       {error && <p role="alert" className="alert">{error}</p>}
       {notice && <p role="status" className="ok">{notice}</p>}
 

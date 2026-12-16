@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { call } from './lib'
+import { Sea, ShopTabs } from './Sea'
 
 type Row = { product: number; code: string; name: string; active: boolean; received: number; sold: number; sold30: number; lastCount: { date: string; qty: number } | null; onHand: number | null }
 
@@ -43,7 +44,7 @@ export function Stock() {
 
   return (
     <>
-      <header><div><p className="sub">รับเข้า ขายออก คงเหลือ</p><h1>สต็อก</h1></div></header>
+      <Sea eyebrow="รับเข้า ขายออก คงเหลือ" title="สินค้า"><ShopTabs on="stock" /></Sea>
       {error && <p role="alert" className="alert">{error}</p>}
       {notice && <p role="status" className="ok">{notice}</p>}
       <div className="card">

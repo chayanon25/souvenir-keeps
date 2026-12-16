@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { baht, call } from './lib'
+import { Sea } from './Sea'
 
 type DaySummary = { id: number; date: string; status: string; writtenTotal: number | null; lines: number; needsReview: number; photos: number }
 type Line = {
@@ -55,7 +56,7 @@ export function Review() {
 
   return (
     <>
-      <header><div><p className="sub">จากไลน์</p><h1>รอตรวจ</h1></div></header>
+      <Sea eyebrow={<><a href="#/">กลับหน้าแรก</a> · จากไลน์</>} title={day ? `ตรวจยอด ${dayLabel(day.report.businessDate)}` : 'รอตรวจ'} kpiLabel={day ? 'รวมที่อ่านได้' : 'วันรอตรวจ'} kpi={day ? baht(day.lines.reduce((t, l) => t + l.lineTotal, 0)) : String(days.length)} />
       {msg && <p role={msg.ok ? 'status' : 'alert'} className={msg.ok ? 'ok' : 'alert'}>{msg.text}</p>}
 
       {!day && (
