@@ -111,7 +111,7 @@ export async function readReport(deps: { db: Db; images: R2Bucket; reader: Sales
     return 'pending_review'
   } catch (err) {
     console.error(`read report ${reportId} failed`, err)
-    await db.update(dailyReports).set({ status: 'parse_failed', parseAttempts: attempts }).where(eq(dailyReports.id, reportId))
+    await db.update(dailyReports).set({ status: 'parse_failed' }).where(eq(dailyReports.id, reportId)) // attempt already counted before the call
     return 'parse_failed'
   }
 }
