@@ -38,8 +38,9 @@ export const app = new Hono<AppEnv>()
     if (!(await verifySignature(secret, raw, c.req.header('x-line-signature')))) return c.json({ error: 'bad signature' }, 401)
     const events = ((JSON.parse(raw) as { events?: LineEvent[] }).events ?? [])
     const db = getDb(c.env.DB)
-    // Only saves; the cron reads. A read can take minutes, past the 30s a webhook may keep running after replying.
-    await handleEvents({ db, images: c.env.IMAGES, line: lineApi(token) }, events)
+    // Answer LINE at once and save afterwards: LINE drops slow webhooks, and a dropped request is cancelled mid-save.
+    // Reading is left to the cron; a read can take minutes, past the 30s waitUntil allows.
+    c.executionCtx.waitUntil(handleEvents({ db, images: c.env.IMAGES, line: lineApi(token) }, events).catch((err) => console.error('line webhook save failed', err)))
     return c.json({ ok: true })
   })
   .use('/api/*', async (c, next) => {
