@@ -110,3 +110,13 @@ button.primary:disabled{opacity:.45;cursor:not-allowed}
 button.back{padding:0}
 @media (max-width:700px){nav a{font-size:13px}}
 .review td:first-child{min-width:7.5rem}
+.photos { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.75rem; }
+.photos figure { margin: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.photos img { width: 120px; height: 120px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.75rem; }
+.tile { display: flex; flex-direction: column; gap: 0.15rem; text-align: left; padding: 0.5rem; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); font: inherit; cursor: pointer; }
+.tile:hover { border-color: var(--teal); }
+.tile:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.tile img, .tile .nophoto { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; }
+.tile .nophoto { display: grid; place-items: center; background: var(--bg); color: var(--mute); font-size: 0.85rem; }
+.tile.muted { opacity: 0.55; }

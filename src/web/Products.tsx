@@ -6,7 +6,7 @@ type Product = {
   id: number; code: string; category: string; name: string; nameEn: string | null; aliases: string[]
   price: number | null; unitCost: number | null; supplier: string | null; active: boolean; note: string | null
 }
-type Data = { products: Product[]; categories: { code: string; name: string }[]; suppliers: { code: string; name: string }[] }
+type Data = { products: Product[]; categories: { code: string; name: string }[]; suppliers: { code: string; name: string }[]; photos: { id: number; productId: number }[] }
 
 const MISSING_LABEL = { price: 'ราคา', unitCost: 'ทุน', supplier: 'แหล่งซื้อ' } as const
 
@@ -18,6 +18,7 @@ export function Products() {
   const [filter, setFilter] = useState('all')
   const [editing, setEditing] = useState<Product | null>(null)
   const [version, setVersion] = useState(0)
+  const [gallery, setGallery] = useState(false)
 
   useEffect(() => {
     fetch('/api/products').then(async (r) => (r.ok ? setData(await r.json()) : setError('โหลดรายการสินค้าไม่สำเร็จ')))
@@ -41,9 +42,22 @@ export function Products() {
   }
 
   const shown = data.products.filter((p) =>
-    filter === 'all' ? true : filter === 'incomplete' ? missingFields(p).length > 0 : filter === 'inactive' ? !p.active : p.category === filter,
+    filter === 'all' ? true : filter === 'nophoto' ? !photosOf(p.id).length : filter === 'incomplete' ? missingFields(p).length > 0 : filter === 'inactive' ? !p.active : p.category === filter,
   )
   const incomplete = data.products.filter((p) => missingFields(p).length > 0).length
+  const photosOf = (id: number) => data.photos.filter((x) => x.productId === id)
+  const act = async (job: () => Promise<unknown>, done: string) => {
+    setError(null)
+    try { await job(); setNotice(done); setVersion((v) => v + 1) } catch (err) { setError(err instanceof Error ? err.message : String(err)) }
+  }
+  const addPhoto = (p: Product, input: HTMLInputElement) => {
+    const file = input.files?.[0]
+    if (file) act(async () => {
+      const r = await fetch(`/api/products/${p.id}/photos`, { method: 'POST', headers: { 'content-type': file.type }, body: file })
+      input.value = ''
+      if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? 'อัปโหลดไม่สำเร็จ')
+    }, `เพิ่มรูป ${p.code} แล้ว`)
+  }
   const supplierName = (code: string | null) => data.suppliers.find((s) => s.code === code)?.name ?? code ?? '-'
 
   return (
@@ -77,6 +91,16 @@ export function Products() {
             <button type="button" className="secondary" onClick={() => setEditing(null)}>ยกเลิก</button>
           </form>
           <p className="note">รหัสและหมวดแก้ไม่ได้ เพราะเขียนอยู่บนกระดาษแล้ว</p>
+          <h3>รูปสินค้า</h3>
+          <div className="photos">
+            {photosOf(editing.id).map((x) => (
+              <figure key={x.id}>
+                <a href={`/api/images/${x.id}`} target="_blank" rel="noreferrer"><img src={`/api/images/${x.id}`} alt={`${editing.code} ${editing.name}`} loading="lazy" /></a>
+                <button className="link" onClick={() => confirm('ลบรูปนี้?') && act(() => call('DELETE', `/api/images/${x.id}`), 'ลบรูปแล้ว')}>ลบรูป</button>
+              </figure>
+            ))}
+          </div>
+          <label>เพิ่มรูป<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => addPhoto(editing, e.currentTarget)} /></label>
         </div>
       ) : (
         <div className="card">
@@ -104,27 +128,45 @@ export function Products() {
           <h2>รายการ ({shown.length})</h2>
           <label className="sub">แสดง <select value={filter} onChange={(e) => setFilter(e.target.value)}>
             <option value="all">ทั้งหมด</option>
+            <option value="nophoto">ยังไม่มีรูป ({data.products.filter((p) => !photosOf(p.id).length).length})</option>
             <option value="incomplete">ข้อมูลยังไม่ครบ ({incomplete})</option>
             <option value="inactive">เลิกขายแล้ว</option>
             {data.categories.map((c) => <option key={c.code} value={c.code}>{c.code} {c.name}</option>)}
           </select></label>
+          <button className="secondary" onClick={() => setGallery((g) => !g)}>{gallery ? 'ดูเป็นตาราง' : 'ดูเป็นแกลเลอรี'}</button>
         </div>
+        {gallery ? (
+          <div className="gallery">
+            {shown.map((p) => {
+              const [first] = photosOf(p.id)
+              return (
+                <button key={p.id} className={`tile${p.active ? '' : ' muted'}`} onClick={() => { setNotice(null); setEditing(p); scrollTo({ top: 0 }) }}>
+                  {first ? <img src={`/api/images/${first.id}`} alt="" loading="lazy" /> : <span className="nophoto">ยังไม่มีรูป</span>}
+                  <span className="num">{p.code}</span>
+                  <span>{p.name}</span>
+                  <span className="num">{p.price === null ? '-' : `${baht(p.price)} บาท`}</span>
+                </button>
+              )
+            })}
+          </div>
+        ) : (
         <div className="scroll"><table>
-          <thead><tr><th>รหัส</th><th>ชื่อ</th><th className="r">ราคา</th><th className="r">ทุน</th><th>แหล่งซื้อ</th><th>ยังขาด</th><th /></tr></thead>
-          <tbody>
-            {shown.map((p) => (
-              <tr key={p.id} className={p.active ? '' : 'muted'}>
-                <td className="num">{p.code}</td>
-                <td>{p.name}{p.aliases.length > 0 && <span className="sub"> ({p.aliases.join(', ')})</span>}</td>
-                <td className="r num">{p.price === null ? '-' : baht(p.price)}</td>
-                <td className="r num">{p.unitCost === null ? '-' : baht(p.unitCost)}</td>
-                <td>{supplierName(p.supplier)}</td>
-                <td>{missingFields(p).map((k) => <span key={k} className="tag">{MISSING_LABEL[k]}</span>)}</td>
-                <td className="r"><button className="link" onClick={() => { setNotice(null); setEditing(p); scrollTo({ top: 0 }) }}>แก้</button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table></div>
+            <thead><tr><th>รหัส</th><th>ชื่อ</th><th className="r">ราคา</th><th className="r">ทุน</th><th>แหล่งซื้อ</th><th>ยังขาด</th><th /></tr></thead>
+            <tbody>
+              {shown.map((p) => (
+                <tr key={p.id} className={p.active ? '' : 'muted'}>
+                  <td className="num">{p.code}</td>
+                  <td>{p.name}{p.aliases.length > 0 && <span className="sub"> ({p.aliases.join(', ')})</span>}</td>
+                  <td className="r num">{p.price === null ? '-' : baht(p.price)}</td>
+                  <td className="r num">{p.unitCost === null ? '-' : baht(p.unitCost)}</td>
+                  <td>{supplierName(p.supplier)}</td>
+                  <td>{missingFields(p).map((k) => <span key={k} className="tag">{MISSING_LABEL[k]}</span>)}</td>
+                  <td className="r"><button className="link" onClick={() => { setNotice(null); setEditing(p); scrollTo({ top: 0 }) }}>แก้</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        )}
       </div>
     </>
   )

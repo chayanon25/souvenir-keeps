@@ -1,10 +1,10 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { appName } from '../domain/health'
 import { monthlyPnl } from '../domain/pnl'
 import { CATEGORY_CODES, nextCode } from '../domain/codes'
 import { completenessOf } from '../domain/product'
 import { clashes, type RateKind } from '../domain/rates'
-import { and, desc, eq, inArray, like, min } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, like, min } from 'drizzle-orm'
 import { verifyAccessJwt } from './access'
 import { audit, body, closedSnapshot, CLOSED_ERROR, isBaht, isDate, isId, isMoney, monthClosed, type AppEnv, type Env } from './http'
 import { review } from './review'
@@ -172,19 +172,13 @@ export const app = new Hono<AppEnv>()
     return c.json(row)
   })
   .post('/api/bills/photo', async (c) => {
-    const contentType = c.req.header('content-type') ?? ''
-    if (!/^image\/(jpeg|png|webp)$/.test(contentType)) return c.json({ error: 'ต้องเป็นรูป JPEG, PNG หรือ WebP' }, 400)
-    const bytes = await c.req.arrayBuffer()
-    if (bytes.byteLength === 0 || bytes.byteLength > 10_000_000) return c.json({ error: 'รูปต้องไม่เกิน 10 MB' }, 400)
     const db = getDb(c.env.DB)
-    const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('')
-    if ((await db.select({ id: images.id }).from(images).where(eq(images.sha256, sha))).length) return c.json({ error: 'รูปนี้อัปโหลดไปแล้ว' }, 409)
-    const today = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
-    const storagePath = `images/${today.slice(0, 4)}/${today.slice(5, 7)}/${sha}.${contentType.split('/')[1]}`
-    await c.env.IMAGES.put(storagePath, bytes, { httpMetadata: { contentType } })
+    const up = await storeUpload(c, db)
+    if ('error' in up) return c.json({ error: up.error }, up.status)
+    const { storagePath, sha, size, today } = up
     // A draft with placeholder fields until Claude reads it on the Mac; drafts never count in profit
     const [bill] = await db.insert(purchaseBills).values({ billDate: today, paidMonth: today.slice(0, 7), vendor: BILL_UNREAD, total: 0, status: 'draft' }).returning({ id: purchaseBills.id })
-    const [img] = await db.insert(images).values({ source: 'bill_upload', storagePath, sha256: sha, bytes: bytes.byteLength, receivedAt: Date.now(), uploadedBy: c.get('email'), billId: bill!.id }).returning({ id: images.id })
+    const [img] = await db.insert(images).values({ source: 'bill_upload', storagePath, sha256: sha, bytes: size, receivedAt: Date.now(), uploadedBy: c.get('email'), billId: bill!.id }).returning({ id: images.id })
     await db.update(purchaseBills).set({ imageIds: [img!.id] }).where(eq(purchaseBills.id, bill!.id))
     await audit(db, c.get('email'), 'purchase_bills', bill!.id, 'insert', null, { photo: img!.id })
     return c.json({ id: bill!.id, month: today.slice(0, 7) })
@@ -241,7 +235,32 @@ export const app = new Hono<AppEnv>()
       products: await db.select().from(products).orderBy(products.code),
       categories: await db.select().from(categories).orderBy(categories.code),
       suppliers: await db.select({ code: suppliers.code, name: suppliers.name }).from(suppliers).orderBy(suppliers.code),
+      photos: await db.select({ id: images.id, productId: images.productId }).from(images).where(isNotNull(images.productId)).orderBy(images.id),
     })
+  })
+  .post('/api/products/:id/photos', async (c) => {
+    const id = c.req.param('id')
+    if (!isId(id)) return c.json({ error: 'bad id' }, 400)
+    const db = getDb(c.env.DB)
+    if (!(await db.select({ id: products.id }).from(products).where(eq(products.id, Number(id)))).length) return c.json({ error: 'ไม่พบสินค้า' }, 404)
+    const up = await storeUpload(c, db)
+    if ('error' in up) return c.json({ error: up.error }, up.status)
+    const [img] = await db.insert(images).values({ source: 'product_upload', storagePath: up.storagePath, sha256: up.sha, bytes: up.size, receivedAt: Date.now(), uploadedBy: c.get('email'), productId: Number(id) }).returning({ id: images.id })
+    await audit(db, c.get('email'), 'images', img!.id, 'insert', null, { productId: Number(id) })
+    return c.json({ id: img!.id })
+  })
+  .delete('/api/images/:id', async (c) => {
+    const id = c.req.param('id')
+    if (!isId(id)) return c.json({ error: 'bad id' }, 400)
+    const db = getDb(c.env.DB)
+    const [img] = await db.select().from(images).where(eq(images.id, Number(id)))
+    if (!img) return c.json({ ok: true })
+    // Sales and bill photos are evidence for the figures; only product photos can be removed here
+    if (img.source !== 'product_upload') return c.json({ error: 'ลบได้เฉพาะรูปสินค้า' }, 409)
+    await db.delete(images).where(eq(images.id, img.id))
+    await c.env.IMAGES.delete(img.storagePath)
+    await audit(db, c.get('email'), 'images', img.id, 'delete', { productId: img.productId, storagePath: img.storagePath }, null)
+    return c.json({ ok: true })
   })
   .post('/api/products', async (c) => {
     const { category, name, nameEn, price = null, unitCost = null, supplier = null, note } = await body(c)
@@ -316,6 +335,20 @@ export const app = new Hono<AppEnv>()
   })
   .route('/', review)
   .get('/api/audit', async (c) => c.json(await getDb(c.env.DB).select().from(auditLog).orderBy(desc(auditLog.id)).limit(100)))
+
+/** Checks an uploaded photo (raw body) and stores it in R2. Same photo twice is refused by its sha256. */
+async function storeUpload(c: Context<AppEnv>, db: ReturnType<typeof getDb>) {
+  const contentType = c.req.header('content-type') ?? ''
+  if (!/^image\/(jpeg|png|webp)$/.test(contentType)) return { error: 'ต้องเป็นรูป JPEG, PNG หรือ WebP', status: 400 as const }
+  const bytes = await c.req.arrayBuffer()
+  if (bytes.byteLength === 0 || bytes.byteLength > 10_000_000) return { error: 'รูปต้องไม่เกิน 10 MB', status: 400 as const }
+  const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('')
+  if ((await db.select({ id: images.id }).from(images).where(eq(images.sha256, sha))).length) return { error: 'รูปนี้อัปโหลดไปแล้ว', status: 409 as const }
+  const today = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
+  const storagePath = `images/${today.slice(0, 4)}/${today.slice(5, 7)}/${sha}.${contentType.split('/')[1]}`
+  await c.env.IMAGES.put(storagePath, bytes, { httpMetadata: { contentType } })
+  return { storagePath, sha, size: bytes.byteLength, today }
+}
 
 export type AppType = typeof app
 export default {
