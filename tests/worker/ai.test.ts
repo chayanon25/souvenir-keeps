@@ -26,12 +26,12 @@ async function dayWithMessage(date: string, active = true) {
 describe('readReport', () => {
   it('puts what the AI read into pending review, and replaces it on a second read', async () => {
     const { db, id, code } = await dayWithMessage('2026-12-20')
-    const reply = { written_total: 200, lines: [{ raw_text: 'กำไล', qty: 2, unit_price: 100, payment_method: 'cash', product_code: code, confidence: 0.9 }] }
+    const reply = { written_total: 200, lines: [{ raw_text: 'กำไล', raw_text_th: 'กำไลข้อมือ', qty: 2, unit_price: 100, payment_method: 'cash', product_code: code, confidence: 0.9 }] }
     expect(await readReport({ db, images: env.IMAGES, reader: reader(reply) }, id)).toBe('pending_review')
     expect(await readReport({ db, images: env.IMAGES, reader: reader(reply) }, id)).toBe('pending_review')
     const lines = await db.select().from(saleLines).where(eq(saleLines.report, id))
     expect(lines).toHaveLength(1)
-    expect(lines[0]).toMatchObject({ lineTotal: 200, resolvedBy: 'ai', needsReview: false })
+    expect(lines[0]).toMatchObject({ rawTextTh: 'กำไลข้อมือ', lineTotal: 200, resolvedBy: 'ai', needsReview: false })
     const [r] = await db.select().from(dailyReports).where(eq(dailyReports.id, id))
     expect(r).toMatchObject({ status: 'pending_review', writtenTotal: 200, parseAttempts: 2 })
   })

@@ -18,7 +18,7 @@ export function prompt(input: Omit<ReadInput, 'photos'>): string {
   return [
     `คุณอ่านรูปสมุดจดยอดขายของร้านของฝากในภูเก็ต วันทำการ ${input.date}`,
     'แต่ละบรรทัดในสมุดคือสินค้าที่ขาย: ชื่อที่พนักงานเขียน จำนวน และราคาที่ขายจริง (ราคาในสมุดคือยอดจริง แม้ต่างจากราคาตั้ง)',
-    'พนักงานเป็นคนพม่า ส่วนใหญ่เขียนชื่อสินค้าเป็นภาษาพม่า (อาจปนไทยหรืออังกฤษ) ตัวเลขอาจเป็นเลขพม่า ၀-၉ ให้แปลงเป็นเลขอารบิก raw_text ให้คัดตามที่เขียนจริง ใช้ความหมายของคำพม่าจับคู่กับสินค้า',
+    'พนักงานเป็นคนพม่า ส่วนใหญ่เขียนชื่อสินค้าเป็นภาษาพม่า (อาจปนไทยหรืออังกฤษ) ตัวเลขอาจเป็นเลขพม่า ၀-၉ ให้แปลงเป็นเลขอารบิก raw_text ให้คัดตามที่เขียนจริง raw_text_th ให้แปลชื่อสินค้าเป็นภาษาไทยสั้นๆ ใช้ความหมายของคำพม่าจับคู่กับสินค้า',
     'ตัวย่อท้ายบรรทัด: ส = เงินสด (cash), อ = โอน (transfer), บ = บัตร (card) ไม่เขียน = เงินสด',
     'ท้ายหน้ามักมี ยอดรวม, ค่าจ้าง และยอดสุทธิ ให้ใส่ใน written_total, written_wage, written_net ถ้าไม่มีให้ใส่ null',
     'จับคู่แต่ละบรรทัดกับรหัสสินค้าจากรายการด้านล่าง ใส่ product_code และ confidence 0-1 ตามความมั่นใจจริง',
@@ -27,7 +27,7 @@ export function prompt(input: Omit<ReadInput, 'photos'>): string {
     input.texts.length ? `ข้อความที่พนักงานพิมพ์มา:\n${input.texts.join('\n')}` : '',
     'รายการสินค้า (รหัส | ชื่อ | ชื่อเล่น | ราคา):',
     ...input.catalog.map((p) => `${p.code} | ${p.name} | ${p.aliases.join(', ')} | ${p.price ?? '-'}`),
-    'ตอบเป็น JSON เท่านั้น: {"business_date": "YYYY-MM-DD"|null, "written_total": int|null, "written_wage": int|null, "written_net": int|null, "lines": [{"raw_text": str, "qty": int, "unit_price": int, "payment_method": "cash"|"transfer"|"card", "product_code": str|null, "confidence": number, "candidates": [str]}]}',
+    'ตอบเป็น JSON เท่านั้น: {"business_date": "YYYY-MM-DD"|null, "written_total": int|null, "written_wage": int|null, "written_net": int|null, "lines": [{"raw_text": str, "raw_text_th": str, "qty": int, "unit_price": int, "payment_method": "cash"|"transfer"|"card", "product_code": str|null, "confidence": number, "candidates": [str]}]}',
   ]
     .filter(Boolean)
     .join('\n')

@@ -1,0 +1,1 @@
+ALTER TABLE `sale_lines` ADD `raw_text_th` text;

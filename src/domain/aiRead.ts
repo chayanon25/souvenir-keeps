@@ -11,6 +11,8 @@ export interface AiReport {
 
 export interface AiLine {
   rawText: string
+  /** Thai translation of rawText, null if the AI gave none */
+  rawTextTh: string | null
   qty: number
   unitPrice: number
   paymentMethod: 'cash' | 'transfer' | 'card'
@@ -41,6 +43,7 @@ export function parseAiReport(json: unknown): AiReport {
     writtenNet: o.written_net === null || o.written_net === undefined ? null : Number.isInteger(o.written_net) ? (o.written_net as number) : bad('written_net'),
     lines: (o.lines as Record<string, unknown>[]).map((l, i) => ({
       rawText: typeof l.raw_text === 'string' && l.raw_text.trim() ? l.raw_text.trim() : bad(`line ${i} raw_text`),
+      rawTextTh: typeof l.raw_text_th === 'string' && l.raw_text_th.trim() ? l.raw_text_th.trim() : null,
       qty: Number.isInteger(l.qty) && (l.qty as number) > 0 ? (l.qty as number) : bad(`line ${i} qty`),
       unitPrice: wholeBaht(l.unit_price, `line ${i} unit_price`),
       paymentMethod: (PAYMENTS as readonly unknown[]).includes(l.payment_method) ? (l.payment_method as AiLine['paymentMethod']) : 'cash',
@@ -62,6 +65,7 @@ export function toSaleLines(report: AiReport, catalog: CatalogItem[]) {
     const sure = resolutionFor({ productId: known === null ? null : String(known), qty: l.qty, unitPrice: l.unitPrice, confidence: l.confidence, candidateCount: candidateIds.length }) === 'auto'
     return {
       rawText: l.rawText,
+      rawTextTh: l.rawTextTh,
       qty: l.qty,
       unitPrice: l.unitPrice,
       lineTotal: l.qty * l.unitPrice,

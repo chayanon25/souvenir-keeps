@@ -3,7 +3,7 @@ import { baht, call } from './lib'
 
 type DaySummary = { id: number; date: string; status: string; writtenTotal: number | null; lines: number; needsReview: number; photos: number }
 type Line = {
-  id: number; product: number | null; rawText: string; qty: number; unitPrice: number; lineTotal: number
+  id: number; product: number | null; rawText: string; rawTextTh: string | null; qty: number; unitPrice: number; lineTotal: number
   paymentMethod: 'cash' | 'transfer' | 'card'; confidence: number; candidates: { productId: number }[]; resolvedBy: 'ai' | 'staff' | 'owner' | null; needsReview: boolean
 }
 type Message = { id: number; type: 'text' | 'image'; text: string | null; imageId: number | null; senderId: string | null; sender: string | null; approved: boolean | null }
@@ -108,7 +108,7 @@ export function Review() {
                       const save = (patch: Record<string, unknown>) => act(() => call('PATCH', `/api/sale-lines/${l.id}`, patch))
                       return (
                         <tr key={l.id} className={l.product === null ? 'needs' : ''}>
-                          <td>{l.rawText}<br /><span className="sub">{l.resolvedBy ? WHO[l.resolvedBy] : `ไม่แน่ใจ ${l.confidence}%`}</span></td>
+                          <td>{l.rawText}{l.rawTextTh && <><br /><span className="sub">แปล: {l.rawTextTh}</span></>}<br /><span className="sub">{l.resolvedBy ? WHO[l.resolvedBy] : `ไม่แน่ใจ ${l.confidence}%`}</span></td>
                           <td>
                             <select aria-label={`สินค้าของ ${l.rawText}`} value={l.product ?? ''} onChange={(e) => save({ product: e.target.value ? Number(e.target.value) : null })}>
                               <option value="">เลือกรหัส...</option>
