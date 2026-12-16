@@ -1,0 +1,1 @@
+ALTER TABLE `report_messages` ADD `sender` text;

@@ -1,6 +1,6 @@
 import { SELF } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
-import app from '@/worker/index'
+import { app } from '@/worker/index'
 import { exportJWK, generateKeyPair, SignJWT, createLocalJWKSet } from 'jose'
 import { describe, expect, it } from 'vitest'
 import { verifyAccessJwt } from '@/worker/access'

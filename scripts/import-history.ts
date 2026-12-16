@@ -1,4 +1,4 @@
-// Imports the owner's Sep-Nov 2026 history into D1. Reads real data from SOUVENIR_DATA_DIR (never committed).
+// Imports the owner's Sep 2026 onward history into D1. Reads real data from SOUVENIR_DATA_DIR (never committed).
 //   SOUVENIR_DATA_DIR=/path/to/Souvenir pnpm import:history            -> local D1
 //   SOUVENIR_DATA_DIR=/path/to/Souvenir pnpm import:history --remote   -> Cloudflare D1
 import { execFileSync } from 'node:child_process'
@@ -11,7 +11,7 @@ import { parseMonthlyReport } from '../src/worker/import/parseMonthlyReport'
 import { historyToSql } from '../src/worker/import/toSql'
 import { CATEGORY_NAMES } from '../src/worker/db/seed'
 
-const MONTHS = ['2026-09', '2026-10', '2026-11']
+const MONTHS = ['2026-09', '2026-10', '2026-11', '2026-12']
 const dir = process.env.SOUVENIR_DATA_DIR
 if (!dir) throw new Error('Set SOUVENIR_DATA_DIR to the owner data folder')
 const target = process.argv.includes('--remote') ? '--remote' : '--local'

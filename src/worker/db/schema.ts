@@ -108,6 +108,8 @@ export const reportMessages = sqliteTable('report_messages', {
   id: id(),
   report: integer('report').notNull().references(() => dailyReports.id),
   lineMessageId: text('line_message_id').notNull().unique(),
+  /** LINE user id of whoever sent it; messages from people not yet approved are kept but not read */
+  sender: text('sender'),
   type: text('type', { enum: ['text', 'image'] }).notNull(),
   text: text('text'),
   imageId: integer('image_id').references(() => images.id),
@@ -123,6 +125,8 @@ export const saleLines = sqliteTable(
     report: integer('report').notNull().references(() => dailyReports.id),
     product: integer('product').references(() => products.id),
     rawText: text('raw_text').notNull(),
+    /** Thai meaning of what staff wrote (they write in Burmese), from the AI */
+    rawTextTh: text('raw_text_th'),
     qty: integer('qty').notNull(),
     unitPrice: integer('unit_price').notNull(),
     lineTotal: integer('line_total').notNull(),

@@ -72,8 +72,8 @@ describe('CSV parsers', () => {
       'BR-001,Bracelet,กำไล,"Rope, shell bracelet",100,,(ต้องยืนยัน),x,MAKER-1,BL01,48,Y,note\n' +
       'MG-001,Magnet,แม่เหล็ก,Magnet,,,(ต้องยืนยัน),,,,0,N,\n'
     expect(parseProductsCsv(csv)).toEqual([
-      { code: 'BR-001', category: 'BR', nameTh: 'กำไล', nameEn: 'Rope, shell bracelet', price: 100, supplierCode: 'MAKER-1', oldCodes: 'BL01', active: true, note: 'note' },
-      { code: 'MG-001', category: 'MG', nameTh: 'แม่เหล็ก', nameEn: 'Magnet', price: null, supplierCode: null, oldCodes: null, active: false, note: null },
+      { code: 'BR-001', category: 'BR', nameTh: 'กำไล', nameEn: 'Rope, shell bracelet', price: 100, supplierCode: 'MAKER-1', oldCodes: 'BL01', active: true, note: 'note', aliases: [] },
+      { code: 'MG-001', category: 'MG', nameTh: 'แม่เหล็ก', nameEn: 'Magnet', price: null, supplierCode: null, oldCodes: null, active: false, note: null, aliases: [] },
     ])
   })
 

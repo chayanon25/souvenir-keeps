@@ -91,3 +91,32 @@ button.theme{margin-top:auto;min-height:40px;border:1px solid var(--line);border
   nav a{flex:1;justify-content:center;min-height:52px;font-size:14px;padding:0 4px}
   main{padding-bottom:96px}
 }
+
+/* Review page */
+.list{display:grid;gap:8px}
+.list-item{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-height:56px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.tag.bad{background:var(--org);color:#fff}
+.review{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.review .card{margin:0}
+.photos img{display:block;width:100%;border-radius:10px;margin-bottom:10px;border:1px solid var(--line)}
+.bubble{background:var(--bg);border-radius:10px;padding:8px 12px;margin:0 0 10px}
+tr.needs td{background:color-mix(in srgb,var(--org) 10%,transparent)}
+.review select,.review input.mini{min-height:40px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;max-width:16rem}
+input.mini{width:5rem;text-align:right;padding:0 6px}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+button.primary{min-height:48px;padding:0 20px;border:0;border-radius:10px;background:var(--teal);color:#fff;font:inherit;font-weight:600;cursor:pointer}
+button.primary:disabled{opacity:.45;cursor:not-allowed}
+.alert button{margin:8px 8px 0 0}
+button.back{padding:0}
+@media (max-width:700px){nav a{font-size:13px}}
+.review td:first-child{min-width:7.5rem}
+.photos { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.75rem; }
+.photos figure { margin: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.photos img { width: 120px; height: 120px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.75rem; }
+.tile { display: flex; flex-direction: column; gap: 0.15rem; text-align: left; padding: 0.5rem; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); font: inherit; cursor: pointer; }
+.tile:hover { border-color: var(--teal); }
+.tile:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.tile img, .tile .nophoto { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; }
+.tile .nophoto { display: grid; place-items: center; background: var(--bg); color: var(--mute); font-size: 0.85rem; }
+.tile.muted { opacity: 0.55; }

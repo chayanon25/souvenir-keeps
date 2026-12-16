@@ -5,6 +5,7 @@ import { download, toCsv, type Cell } from './csv'
 import { Products } from './Products'
 import { Settings } from './Settings'
 import { Today } from './Today'
+import { Review } from './Review'
 
 
 function thisMonth() {
@@ -12,7 +13,7 @@ function thisMonth() {
 }
 
 
-type Entries = { bills: { id: number; date: string; vendor: string; total: number; hasReceipt: boolean }[]; expenses: { id: number; date: string; amount: number; note: string | null }[] }
+type Entries = { bills: { id: number; date: string; vendor: string; total: number; hasReceipt: boolean; status: string; imageIds: number[] }[]; expenses: { id: number; date: string; amount: number; note: string | null }[] }
 
 const dayOf = (d: string) => Number(d.slice(8))
 
@@ -63,10 +64,35 @@ function EntryForms({ month, onChange, version }: { month: string; onChange: () 
         <label className="check"><input name="receipt" type="checkbox" defaultChecked />มีบิล</label>
         <button>เพิ่ม</button>
       </form>
+      <label className="row">ส่งรูปบิล (Claude บน Mac อ่านให้ตอนกลางคืน)
+        <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => {
+          const file = e.currentTarget.files?.[0]
+          const input = e.currentTarget
+          if (file) run(async () => {
+            const r = await fetch('/api/bills/photo', { method: 'POST', headers: { 'content-type': file.type }, body: file })
+            const d = (await r.json().catch(() => ({}))) as { error?: string }
+            input.value = ''
+            if (!r.ok) throw new Error(d.error ?? 'อัปโหลดไม่สำเร็จ')
+          })()
+        }} />
+      </label>
       {entries && entries.bills.length > 0 && (
         <div className="scroll"><table><tbody>
-          {entries.bills.map((b) => (
-            <tr key={b.id}><td>{dayOf(b.date)}</td><td>{b.vendor}{!b.hasReceipt && ' (ไม่มีบิล)'}</td><td className="r num">{baht(b.total)}</td>
+          {entries.bills.map((b) => b.status === 'draft' ? (
+            <tr key={b.id}><td colSpan={4}>
+              <form className="row" onSubmit={(e) => { const f = e; return run(() => call('PUT', `/api/bills/${b.id}`, { date: field(f, 'date').value, vendor: field(f, 'vendor').value, total: Number(field(f, 'total').value), hasReceipt: field(f, 'receipt').checked }))(e) }}>
+                <strong>ร่าง ยังไม่นับ</strong>
+                {b.imageIds.map((i) => <a key={i} href={`/api/images/${i}`} target="_blank" rel="noreferrer">ดูรูป</a>)}
+                <label>วันที่<input name="date" type="date" required defaultValue={b.date} /></label>
+                <label>ร้านที่ซื้อ<input name="vendor" required defaultValue={b.vendor === '(รออ่าน)' ? '' : b.vendor} placeholder="รอ Claude อ่าน" /></label>
+                <label>ยอดเงิน (บาท)<input name="total" type="number" inputMode="numeric" min={0} step={1} required defaultValue={b.vendor === '(รออ่าน)' ? '' : b.total} /></label>
+                <label className="check"><input name="receipt" type="checkbox" defaultChecked={b.hasReceipt} />มีบิล</label>
+                <button>ยืนยัน</button>
+                <button type="button" className="link" onClick={() => remove('บิล', `/api/bills/${b.id}`)()}>ลบ</button>
+              </form>
+            </td></tr>
+          ) : (
+            <tr key={b.id}><td>{dayOf(b.date)}</td><td>{b.vendor}{!b.hasReceipt && ' (ไม่มีบิล)'}{b.imageIds.map((i) => <a key={i} href={`/api/images/${i}`} target="_blank" rel="noreferrer"> รูป</a>)}</td><td className="r num">{baht(b.total)}</td>
               <td className="r"><button className="link" onClick={() => remove('บิล', `/api/bills/${b.id}`)()}>ลบ</button></td></tr>
           ))}
         </tbody></table></div>
@@ -102,7 +128,7 @@ async function exportCsv(data: MonthPnl, summary: [string, number, boolean?][]) 
     ...data.daily.rows.map((r) => [r.date, r.sales, r.margin, r.negative ? 'ติดลบ' : '']),
     [],
     ['วันที่บิล', 'ร้านที่ซื้อ', 'ยอดเงิน', 'มีบิล'],
-    ...e.bills.map((b) => [b.date, b.vendor, b.total, b.hasReceipt ? 'มี' : 'ไม่มี']),
+    ...e.bills.filter((b) => b.status !== 'draft').map((b) => [b.date, b.vendor, b.total, b.hasReceipt ? 'มี' : 'ไม่มี']),
     [],
     ['วันที่', 'ค่าใช้จ่ายอื่น', 'ยอดเงิน'],
     ...e.expenses.map((x) => [x.date, x.note, x.amount]),
@@ -111,7 +137,7 @@ async function exportCsv(data: MonthPnl, summary: [string, number, boolean?][]) 
 }
 
 function MonthReport({ month, setMonth }: { month: string; setMonth: (m: string) => void }) {
-  const [data, setData] = useState<MonthPnl | null>(null)
+  const [data, setData] = useState<(MonthPnl & { closed: boolean }) | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
 
@@ -138,14 +164,20 @@ function MonthReport({ month, setMonth }: { month: string; setMonth: (m: string)
       ]
     : []
 
+  const toggleClose = (path: string, body?: unknown) =>
+    call('POST', path, body).then(() => setVersion((v) => v + 1), (e) => setError(e instanceof Error ? e.message : String(e)))
+
   return (
       <>
         <header>
-          <div><p className="sub">สรุปกำไร/ขาดทุน</p><h1>{label}</h1></div>
+          <div><p className="sub">สรุปกำไร/ขาดทุน{data?.closed ? ' · ปิดเดือนแล้ว' : ''}</p><h1>{label}</h1></div>
           <div className="tools">
             <label className="sub">เลือกเดือน<br /><input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
             {data && <button className="secondary" onClick={() => print()}>PDF / พิมพ์</button>}
             {data && <button className="secondary" onClick={() => exportCsv(data, summary)}>Excel (CSV)</button>}
+            {data && (data.closed
+              ? <button className="secondary" onClick={() => { const reason = prompt('เหตุผลที่เปิดเดือนเพื่อแก้'); if (reason) toggleClose(`/api/months/${month}/reopen`, { reason }) }}>เปิดเดือนเพื่อแก้</button>
+              : <button onClick={() => confirm(`ปิดเดือน ${label}? หลังปิดจะแก้ยอดเดือนนี้ไม่ได้จนกว่าจะเปิดใหม่`) && toggleClose(`/api/months/${month}/close`)}>ปิดเดือน</button>)}
           </div>
         </header>
 
@@ -194,7 +226,7 @@ function MonthReport({ month, setMonth }: { month: string; setMonth: (m: string)
             </div>
           </>
         )}
-        {(data || error) && <EntryForms month={month} version={version} onChange={() => setVersion((v) => v + 1)} />}
+        {(data || error) && !data?.closed && <EntryForms month={month} version={version} onChange={() => setVersion((v) => v + 1)} />}
       </>
   )
 }
@@ -255,6 +287,7 @@ function useHash() {
 
 const PAGES = [
   { hash: '#/', label: 'วันนี้', match: (h: string) => h === '' || h === '#/' },
+  { hash: '#/review', label: 'รอตรวจ', match: (h: string) => h === '#/review' },
   { hash: '#/month', label: 'รายงานเดือน', match: (h: string) => h.startsWith('#/month') },
   { hash: '#/products', label: 'สินค้า', match: (h: string) => h === '#/products' },
   { hash: '#/settings', label: 'ตั้งค่า', match: (h: string) => h === '#/settings' },
@@ -288,6 +321,7 @@ export function App() {
       </aside>
       <main>
         {page === '#/month' && <MonthReport month={month ?? thisMonth()} setMonth={(m) => (location.hash = `#/month/${m}`)} />}
+        {page === '#/review' && <Review />}
         {page === '#/products' && <Products />}
         {page === '#/settings' && <Settings />}
         {page === '#/' && <Today><Overview /></Today>}

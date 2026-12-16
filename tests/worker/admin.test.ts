@@ -3,6 +3,7 @@ import { SELF } from 'cloudflare:test'
 import { describe, expect, it } from 'vitest'
 import { getDb } from '@/worker/db/client'
 import { seedBase } from '@/worker/db/seed'
+import { staff } from '@/worker/db/schema'
 
 const send = (method: string, path: string, body?: unknown) =>
   SELF.fetch(`https://x${path}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -75,5 +76,54 @@ describe('audit log', () => {
     const log = await (await SELF.fetch('https://x/api/audit')).json<{ tableName: string; action: string; before: unknown; after: unknown; by: string }[]>()
     expect(log.slice(0, 4).map((e) => `${e.tableName}:${e.action}`)).toEqual(['purchase_bills:delete', 'purchase_bills:insert', 'daily_reports:update', 'daily_reports:insert'])
     expect(log[2]).toMatchObject({ before: { sales: 1200 }, after: { sales: 900 }, by: 'dev' })
+  })
+})
+
+describe('staff', () => {
+  it('lists LINE senders and turns their access on and off', async () => {
+    await getDb(env.DB).insert(staff).values({ lineUserId: 'U-admin', name: 'น้อง', active: false })
+    expect((await (await send('GET', '/api/staff')).json<{ lineUserId: string }[]>()).some((s) => s.lineUserId === 'U-admin')).toBe(true)
+    expect(await (await send('PATCH', '/api/staff/U-admin', { active: true })).json()).toMatchObject({ active: true })
+    expect(await (await send('PATCH', '/api/staff/U-admin', { active: false })).json()).toMatchObject({ active: false })
+    expect((await send('PATCH', '/api/staff/U-admin', { active: 'yes' })).status).toBe(400)
+    expect((await send('PATCH', '/api/staff/U-none', { active: true })).status).toBe(404)
+  })
+})
+
+describe('month closing', () => {
+  it('locks a closed month until the owner reopens it with a reason', async () => {
+    await seedBase(getDb(env.DB))
+    expect((await send('PUT', '/api/days/2026-11-03', { sales: 500 })).status).toBe(200)
+    expect((await send('POST', '/api/months/2026-11/close')).status).toBe(200)
+    expect(await (await send('GET', '/api/months/2026-11')).json()).toMatchObject({ closed: true })
+    expect((await send('PUT', '/api/days/2026-11-03', { sales: 600 })).status).toBe(409)
+    expect((await send('POST', '/api/bills', { date: '2026-11-04', vendor: 'x', total: 10 })).status).toBe(409)
+    expect((await send('POST', '/api/expenses', { date: '2026-11-04', amount: 10 })).status).toBe(409)
+    expect((await send('POST', '/api/months/2026-11/reopen', {})).status).toBe(400)
+    expect((await send('POST', '/api/months/2026-11/reopen', { reason: 'ยอดวันที่ 3 ผิด' })).status).toBe(200)
+    expect((await send('PUT', '/api/days/2026-11-03', { sales: 600 })).status).toBe(200)
+    expect((await send('POST', '/api/months/2026-11/reopen', { reason: 'again' })).status).toBe(409)
+  })
+
+  it('refuses to close while a day waits for review or a bill photo is still a draft', async () => {
+    await seedBase(getDb(env.DB))
+    await env.DB.prepare("INSERT INTO daily_reports (business_date, status) VALUES ('2026-10-05', 'pending_review')").run()
+    const r = await send('POST', '/api/months/2026-10/close')
+    expect(r.status).toBe(409)
+    expect((await r.json<{ error: string }>()).error).toContain('2026-10-05')
+    await env.DB.prepare("UPDATE daily_reports SET status = 'confirmed' WHERE business_date = '2026-10-05'").run()
+    await env.DB.prepare("INSERT INTO purchase_bills (bill_date, paid_month, vendor, total, status) VALUES ('2026-10-07', '2026-10', '(รออ่าน)', 0, 'draft')").run()
+    expect((await send('POST', '/api/months/2026-10/close')).status).toBe(409)
+  })
+
+  it('shows the figures as they were at closing, even if rates change later', async () => {
+    await seedBase(getDb(env.DB))
+    await send('PUT', '/api/days/2026-09-03', { sales: 5000 })
+    await send('POST', '/api/months/2026-09/close')
+    const before = await (await send('GET', '/api/months/2026-09')).json<{ profit: number }>()
+    await env.DB.prepare("UPDATE rate_settings SET amount = amount + 1000 WHERE kind = 'rent'").run()
+    expect(await (await send('GET', '/api/months/2026-09')).json()).toMatchObject({ profit: before.profit, closed: true })
+    const list = await (await send('GET', '/api/months?to=2026-09')).json<{ month: string; profit: number }[]>()
+    expect(list.find((m) => m.month === '2026-09')?.profit).toBe(before.profit)
   })
 })
