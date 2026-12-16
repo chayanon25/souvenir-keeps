@@ -50,7 +50,7 @@ describe('LINE webhook events', () => {
     const imgs = await db.select().from(images).where(eq(images.reportId, report!.id))
     expect(imgs).toHaveLength(2)
     expect(await env.IMAGES.get(imgs[0]!.storagePath)).not.toBeNull()
-    expect(replies).toEqual(['ได้รับแล้ว กำลังอ่าน'])
+    expect(replies).toEqual(['บันทึกแล้ว รอตรวจในเว็บ'])
   })
 
   it('does not reopen a day the owner already confirmed', async () => {

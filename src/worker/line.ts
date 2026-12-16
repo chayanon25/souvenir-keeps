@@ -59,7 +59,7 @@ export async function verifySignature(secret: string, body: string, signature: s
 }
 
 const BURST_MS = 60_000
-export const REPLY_RECEIVED = 'ได้รับแล้ว กำลังอ่าน'
+export const REPLY_RECEIVED = 'บันทึกแล้ว รอตรวจในเว็บ'
 export const REPLY_PENDING = 'ได้รับแล้ว รอเจ้าของร้านอนุมัติก่อน ข้อความจะถูกเก็บไว้'
 
 async function senderOf(db: Db, line: LineApi, userId: string) {

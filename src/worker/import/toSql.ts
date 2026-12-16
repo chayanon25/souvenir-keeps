@@ -59,3 +59,21 @@ export function historyToSql(months: ParsedMonth[], products: ImportProduct[], s
   }
   return out.join(';\n') + ';\n'
 }
+
+type ReadLine = { rawText: string; rawTextTh: string | null; qty: number; unitPrice: number; lineTotal: number; paymentMethod: string; product: number | null; confidence: number; candidates: { productId: number; confidence: number }[]; resolvedBy: string | null; needsReview: boolean }
+
+/**
+ * SQL that files a reading done outside the Worker (Claude on the owner's Mac) the same way readReport does:
+ * replaces earlier read lines, keeps web/import totals, sends the day to review. A confirmed or closed day is left alone.
+ */
+export function readToSql(reportId: number, written: { writtenTotal: number | null; writtenWage: number | null; writtenNet: number | null }, lines: ReadLine[]): string {
+  const open = `(SELECT status FROM daily_reports WHERE id = ${q(reportId)}) NOT IN ('confirmed', 'closed')`
+  const out = [`DELETE FROM sale_lines WHERE report = ${q(reportId)} AND raw_text NOT IN (${q(WEB_NOTE)}, ${q(IMPORT_NOTE)}) AND ${open}`]
+  for (const l of lines) {
+    out.push(
+      `INSERT INTO sale_lines (report, product, raw_text, raw_text_th, qty, unit_price, line_total, payment_method, confidence_pct, candidates, resolved_by, needs_review) SELECT ${[reportId, l.product, l.rawText, l.rawTextTh, l.qty, l.unitPrice, l.lineTotal, l.paymentMethod, l.confidence, JSON.stringify(l.candidates), l.resolvedBy, l.needsReview].map(q).join(', ')} WHERE ${open}`,
+    )
+  }
+  out.push(`UPDATE daily_reports SET status = 'pending_review', written_total = ${q(written.writtenTotal)}, written_wage = ${q(written.writtenWage)}, written_net = ${q(written.writtenNet)} WHERE id = ${q(reportId)} AND ${open}`)
+  return out.join(';\n') + ';\n'
+}
