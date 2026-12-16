@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { baht, call } from './lib'
+import { Sea } from './Sea'
 
 type Rate = { id: number; kind: 'rent' | 'daily_wage' | 'card_fee_pct'; amount: number; effectiveFromMonth: string; months: number[] | null }
 type Staff = { id: number; lineUserId: string; name: string; active: boolean; role: 'staff' | 'owner' }
@@ -51,7 +52,7 @@ export function Settings() {
 
   return (
     <>
-      <header><div><p className="sub">ตั้งค่า</p><h1>อัตรา พนักงาน และประวัติการแก้</h1></div></header>
+      <Sea eyebrow="ตั้งค่า" title="อัตรา พนักงาน และประวัติการแก้" />
       {error && <p role="alert" className="alert">{error}</p>}
 
       <div className="card">
