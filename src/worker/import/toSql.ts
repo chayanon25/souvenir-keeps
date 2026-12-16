@@ -77,3 +77,29 @@ export function readToSql(reportId: number, written: { writtenTotal: number | nu
   out.push(`UPDATE daily_reports SET status = 'pending_review', written_total = ${q(written.writtenTotal)}, written_wage = ${q(written.writtenWage)}, written_net = ${q(written.writtenNet)} WHERE id = ${q(reportId)} AND ${open}`)
   return out.join(';\n') + ';\n'
 }
+
+const CODE = /^[A-Z]{2}-\d{3}$/
+
+/**
+ * SQL that loads the owner's product list (CSV) into D1: new codes are added, existing codes get the new name, price,
+ * Burmese name and active flag. Codes missing from the CSV are left alone (sales may point at them).
+ * Refuses the whole list if a code is malformed or repeated, so a typo never half-loads.
+ */
+export function productsToSql(products: ImportProduct[]): string {
+  const seen = new Set<string>()
+  for (const p of products) {
+    if (!CODE.test(p.code)) throw new Error(`รหัสไม่ถูกรูปแบบ AB-001: "${p.code}"`)
+    if (seen.has(p.code)) throw new Error(`รหัสซ้ำ: ${p.code}`)
+    if (!p.nameTh) throw new Error(`${p.code} ไม่มีชื่อ`)
+    if (p.price !== null && !Number.isInteger(p.price)) throw new Error(`${p.code} ราคาไม่ใช่ตัวเลข`)
+    seen.add(p.code)
+  }
+  return (
+    products
+      .flatMap((p) => [
+        `INSERT OR IGNORE INTO categories (code, name) VALUES (${q(p.category)}, ${q(p.category)})`,
+        `INSERT INTO products (code, category, name, name_en, aliases, price, supplier, active, note) VALUES (${q(p.code)}, ${q(p.category)}, ${q(p.nameTh)}, ${q(p.nameEn || null)}, ${q(JSON.stringify(p.aliases))}, ${q(p.price)}, (SELECT code FROM suppliers WHERE code = ${q(p.supplierCode)}), ${q(p.active)}, ${q(p.note)}) ON CONFLICT(code) DO UPDATE SET name = excluded.name, name_en = excluded.name_en, aliases = excluded.aliases, price = excluded.price, active = excluded.active, note = excluded.note, supplier = COALESCE(excluded.supplier, products.supplier)`,
+      ])
+      .join(';\n') + ';\n'
+  )
+}

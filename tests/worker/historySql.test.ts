@@ -17,7 +17,7 @@ const months: ParsedMonth[] = [
     bills: [{ date: '2026-11-08', vendor: "P'Test's shop", total: 900, hasReceipt: true }],
   },
 ]
-const products = [{ code: 'BR-001', category: 'BR', nameTh: 'กำไล', nameEn: 'Bracelet', price: 100, supplierCode: 'MAKER-1', oldCodes: null, active: true, note: null }]
+const products = [{ code: 'BR-001', category: 'BR', nameTh: 'กำไล', nameEn: 'Bracelet', price: 100, supplierCode: 'MAKER-1', oldCodes: null, active: true, note: null, aliases: [] }]
 const suppliers = [{ code: 'MAKER-1', name: 'Maker', type: 'self_made' as const, hasBill: false, note: null }]
 
 async function run(sql: string) {

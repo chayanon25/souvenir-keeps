@@ -45,6 +45,8 @@ export interface ImportProduct {
   oldCodes: string | null
   active: boolean
   note: string | null
+  /** Burmese name staff know it by (column name_my), kept as an alias */
+  aliases: string[]
 }
 
 export function parseProductsCsv(csv: string): ImportProduct[] {
@@ -58,6 +60,7 @@ export function parseProductsCsv(csv: string): ImportProduct[] {
     oldCodes: orNull(r.old_codes_2568),
     active: r.active === 'Y',
     note: orNull(r.note),
+    aliases: r.name_my ? [r.name_my] : [],
   }))
 }
 
