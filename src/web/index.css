@@ -40,6 +40,10 @@ input{font:inherit;min-height:44px;border-radius:10px;padding:0 10px;border:1px 
 select{appearance:none;min-height:44px;padding:0 38px 0 12px;border:1px solid var(--line);border-radius:10px;background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237E95A3' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center/16px;color:var(--ink);font:inherit;cursor:pointer}
 select:hover,input:not([type=checkbox]):hover{border-color:var(--tealtx)}
 input[type=checkbox]{accent-color:var(--teal);width:20px;height:20px;min-height:0;margin:0;cursor:pointer}
+input[type=file]{border:0;padding:0;background:none;min-height:0;color:var(--mute);font-size:14px;max-width:100%}
+input[type=file]::file-selector-button{min-height:44px;margin-right:12px;padding:0 18px;border:1.5px solid var(--tealtx);border-radius:10px;background:transparent;color:var(--tealtx);font:inherit;font-weight:600;cursor:pointer}
+input[type=file]::file-selector-button:hover{background:var(--foam)}
+label.upload{display:grid;gap:6px;justify-items:start;font-size:14px;color:var(--mute);margin-top:6px}
 label.check{display:inline-flex;align-items:center;gap:8px;cursor:pointer}
 fieldset{border:1px solid var(--line);border-radius:12px;padding:6px 14px 10px;margin:0}
 legend{padding:0 6px;font-size:14px;color:var(--mute)}
@@ -61,7 +65,7 @@ h3 { font-size: 0.95rem; margin: 1.25rem 0 0.5rem; }
 form.row { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; }
 form.row label { display: grid; gap: 0.25rem; font-size: 0.85rem; }
 form.row label.check { display: flex; align-items: center; gap: 0.4rem; min-height: 44px; }
-form.row input:not([type='checkbox']) { min-height: 44px; padding: 0 0.6rem; border: 1px solid var(--line); border-radius: 8px; font: inherit;; background: var(--card); color: var(--ink); }
+form.row input:not([type='checkbox']):not([type='file']) { min-height: 44px; padding: 0 0.6rem; border: 1px solid var(--line); border-radius: 8px; font: inherit;; background: var(--card); color: var(--ink); }
 button.link { background: none; border: 0; color: var(--orgtx); font: inherit; cursor: pointer; min-height: 32px; padding: 0 4px; }
 
 .tools { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: end; }
