@@ -40,6 +40,8 @@ const base64 = (buf: ArrayBuffer) => {
   return btoa(s)
 }
 
+const FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-flash-latest']
+
 export function geminiReader(apiKey: string, model: string): SalesReader {
   return {
     name: `gemini:${model}`,
@@ -48,14 +50,18 @@ export function geminiReader(apiKey: string, model: string): SalesReader {
         contents: [{ role: 'user', parts: [{ text: prompt(input) }, ...input.photos.map((p) => ({ inline_data: { mime_type: p.contentType, data: base64(p.bytes) } }))] }],
         generationConfig: { responseMimeType: 'application/json', temperature: 0, thinkingConfig: { thinkingLevel: 'low' } },
       })
-      let r: Response
-      // 503 = model busy at Google, usually gone within seconds; retry twice before giving up to the cron
-      for (let i = 0; ; i++) {
-        r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey }, body })
-        if (r.status !== 503 || i === 2) break
-        await new Promise((ok) => setTimeout(ok, 3000 * (i + 1)))
+      // Google's models are sometimes busy (503) or take over 100s (524); fall through to the next model instead of failing the day
+      let r: Response | null = null
+      let last = ''
+      for (const m of [model, ...FALLBACK_MODELS.filter((f) => f !== model)]) {
+        r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+          method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey }, body, signal: AbortSignal.timeout(90_000),
+        }).catch(() => null)
+        if (r?.ok) break
+        last = r ? `${m} ${r.status} ${(await r.text()).slice(0, 200)}` : `${m} timeout`
+        if (r && r.status !== 503 && r.status !== 524 && r.status !== 429) break // a real error (bad key, bad request) fails the same on every model
       }
-      if (!r.ok) throw new Error(`Gemini ${r.status} ${(await r.text()).slice(0, 200)}`)
+      if (!r?.ok) throw new Error(`Gemini ${last}`)
       const out = (await r.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
       const text = out.candidates?.[0]?.content?.parts?.[0]?.text
       if (!text) throw new Error('Gemini returned no text')

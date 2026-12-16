@@ -9,7 +9,7 @@ import { verifyAccessJwt } from './access'
 import { audit, body, CLOSED_ERROR, isBaht, isDate, isId, isMoney, monthClosed, type AppEnv, type Env } from './http'
 import { review } from './review'
 import { handleEvents, lineApi, verifySignature, type LineEvent } from './line'
-import { readerFor, readReport, retryReads } from './ai'
+import { readerFor, retryReads } from './ai'
 import { getDb } from './db/client'
 import { auditLog, categories, monthClosings, dailyReports, expenses, products, purchaseBills, rateSettings, saleLines, suppliers } from './db/schema'
 import { loadMonthInput } from './db/seed'
@@ -38,10 +38,8 @@ export const app = new Hono<AppEnv>()
     if (!(await verifySignature(secret, raw, c.req.header('x-line-signature')))) return c.json({ error: 'bad signature' }, 401)
     const events = ((JSON.parse(raw) as { events?: LineEvent[] }).events ?? [])
     const db = getDb(c.env.DB)
-    const toRead = await handleEvents({ db, images: c.env.IMAGES, line: lineApi(token) }, events)
-    const reader = readerFor(c.env)
-    // Reply to LINE now; reading takes longer than LINE waits. Failures stay "parse_failed" for the cron to retry.
-    if (reader && toRead.length) c.executionCtx.waitUntil(Promise.all(toRead.map((id) => readReport({ db, images: c.env.IMAGES, reader }, id))))
+    // Only saves; the cron reads. A read can take minutes, past the 30s a webhook may keep running after replying.
+    await handleEvents({ db, images: c.env.IMAGES, line: lineApi(token) }, events)
     return c.json({ ok: true })
   })
   .use('/api/*', async (c, next) => {
@@ -275,7 +273,7 @@ export const app = new Hono<AppEnv>()
 export type AppType = typeof app
 export default {
   fetch: app.fetch,
-  // Every 15 minutes: retry days the AI has not read yet (webhook read timed out or the AI was down)
+  // Every 5 minutes: read days staff sent photos for, and retry failed reads
   async scheduled(_event: ScheduledController, env: Env) {
     const reader = readerFor(env)
     if (reader) await retryReads({ db: getDb(env.DB), images: env.IMAGES, reader })
