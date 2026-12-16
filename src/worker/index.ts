@@ -3,6 +3,7 @@ import { appName } from '../domain/health'
 import { monthlyPnl } from '../domain/pnl'
 import { CATEGORY_CODES, nextCode } from '../domain/codes'
 import { completenessOf } from '../domain/product'
+import { stockOf, type Move } from '../domain/stock'
 import { clashes, type RateKind } from '../domain/rates'
 import { and, desc, eq, inArray, isNotNull, like, min } from 'drizzle-orm'
 import { verifyAccessJwt } from './access'
@@ -15,13 +16,14 @@ import { backup, notifyOwner } from './cron'
 const CRON_MORNING_NOTICE = '0 1 * * *' // 08:00 Thai time, after the Mac's night read
 const CRON_WEEKLY_BACKUP = '0 20 * * 6' // Sunday 03:00 Thai time
 import { getDb } from './db/client'
-import { auditLog, categories, images, monthClosings, dailyReports, expenses, products, purchaseBills, rateSettings, saleLines, suppliers } from './db/schema'
+import { auditLog, billLines, categories, images, monthClosings, dailyReports, expenses, products, purchaseBills, rateSettings, saleLines, stockCounts, suppliers } from './db/schema'
 import { loadMonthInput } from './db/seed'
 import { BILL_UNREAD, WEB_NOTE } from './import/toSql'
 
 export type { Env } from './http'
 
 const RATE_KINDS: RateKind[] = ['rent', 'daily_wage', 'card_fee_pct']
+const thaiDate = (ms: number) => new Date(ms + 7 * 3600_000).toISOString().slice(0, 10)
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/
 
 
@@ -124,8 +126,12 @@ export const app = new Hono<AppEnv>()
     const db = getDb(c.env.DB)
     const bills = await db.select().from(purchaseBills).where(eq(purchaseBills.paidMonth, month)).orderBy(purchaseBills.billDate)
     const other = await db.select().from(expenses).where(and(eq(expenses.month, month), eq(expenses.category, 'other'))).orderBy(expenses.date)
+    const lines = bills.length ? await db.select().from(billLines).where(inArray(billLines.bill, bills.map((b) => b.id))).orderBy(billLines.id) : []
     return c.json({
-      bills: bills.map(({ id, billDate, vendor, total, hasReceipt, status, imageIds }) => ({ id, date: billDate, vendor, total, hasReceipt, status, imageIds })),
+      bills: bills.map(({ id, billDate, vendor, total, hasReceipt, status, imageIds }) => ({
+        id, date: billDate, vendor, total, hasReceipt, status, imageIds,
+        lines: lines.filter((l) => l.bill === id).map(({ id, rawText, product, qty, unitCost }) => ({ id, rawText, product, qty, unitCost })),
+      })),
       expenses: other.map(({ id, date, amount, note }) => ({ id, date, amount, note })),
     })
   })
@@ -185,14 +191,34 @@ export const app = new Hono<AppEnv>()
   })
   .put('/api/bills/:id', async (c) => {
     const id = c.req.param('id')
-    const { date, vendor, total, hasReceipt } = await body(c)
+    const { date, vendor, total, hasReceipt, lines } = await body(c)
     if (!isId(id) || !isDate(date) || typeof vendor !== 'string' || !vendor.trim() || vendor.trim() === BILL_UNREAD || !isBaht(total)) return c.json({ error: 'ต้องมีวันที่ ร้าน และยอดเป็นจำนวนเต็มบาท' }, 400)
+    type LineIn = { rawText: string; product: number | null; qty: number; unitCost: number }
+    const isLine = (l: unknown): l is LineIn => {
+      const x = l as LineIn
+      return !!x && typeof x.rawText === 'string' && (x.product === null || Number.isInteger(x.product)) && Number.isInteger(x.qty) && x.qty > 0 && isBaht(x.unitCost)
+    }
+    if (lines !== undefined && !(Array.isArray(lines) && lines.every(isLine))) return c.json({ error: 'รายการในบิลไม่ถูกต้อง (จำนวนต้องมากกว่า 0 ทุนเป็นจำนวนเต็มบาท)' }, 400)
     const db = getDb(c.env.DB)
+    const wanted = [...new Set(((lines ?? []) as LineIn[]).flatMap((l) => (l.product === null ? [] : [l.product])))]
+    const known = wanted.length ? await db.select().from(products).where(inArray(products.id, wanted)) : []
+    if (known.length !== wanted.length) return c.json({ error: 'มีรหัสสินค้าที่ไม่มีในระบบ' }, 400)
     const [old] = await db.select().from(purchaseBills).where(eq(purchaseBills.id, Number(id)))
     if (!old) return c.json({ error: 'ไม่พบบิล' }, 404)
     if ((await monthClosed(db, old.paidMonth)) || (await monthClosed(db, date.slice(0, 7)))) return c.json({ error: CLOSED_ERROR }, 409)
     const values = { billDate: date, paidMonth: date.slice(0, 7), vendor: vendor.trim(), total, hasReceipt: hasReceipt !== false, status: 'confirmed' as const }
     await db.update(purchaseBills).set(values).where(eq(purchaseBills.id, Number(id)))
+    if (lines !== undefined) {
+      await db.delete(billLines).where(eq(billLines.bill, Number(id)))
+      for (const l of lines as LineIn[]) await db.insert(billLines).values({ bill: Number(id), product: l.product, rawText: l.rawText.trim() || '-', qty: l.qty, unitCost: l.unitCost })
+      // Fill a product's unit cost from its bill only when it has none; owner-set costs stay
+      for (const p of known.filter((k) => k.unitCost === null)) {
+        const unitCost = (lines as LineIn[]).find((l) => l.product === p.id)!.unitCost
+        const facts = { price: p.price, unitCost, supplier: p.supplier }
+        await db.update(products).set({ unitCost, costStatus: 'confirmed', completeness: completenessOf(facts) }).where(eq(products.id, p.id))
+        await audit(db, c.get('email'), 'products', p.id, 'update', { unitCost: null }, { unitCost, from: `bill ${id}` })
+      }
+    }
     await audit(db, c.get('email'), 'purchase_bills', id, 'confirm', { vendor: old.vendor, total: old.total, status: old.status }, values)
     return c.json({ ok: true })
   })
@@ -202,6 +228,7 @@ export const app = new Hono<AppEnv>()
     const db = getDb(c.env.DB)
     const [bill] = await db.select({ month: purchaseBills.paidMonth }).from(purchaseBills).where(eq(purchaseBills.id, Number(id)))
     if (bill && (await monthClosed(db, bill.month))) return c.json({ error: CLOSED_ERROR }, 409)
+    await db.delete(billLines).where(eq(billLines.bill, Number(id)))
     // Photo bills: drop the image rows first (FK) and their R2 files
     const imgs = await db.delete(images).where(eq(images.billId, Number(id))).returning({ path: images.storagePath })
     if (imgs.length) await c.env.IMAGES.delete(imgs.map((i) => i.path))
@@ -331,6 +358,33 @@ export const app = new Hono<AppEnv>()
     const db = getDb(c.env.DB)
     const [gone] = await db.delete(rateSettings).where(eq(rateSettings.id, Number(id))).returning()
     if (gone) await audit(db, c.get('email'), 'rate_settings', id, 'delete', gone, null)
+    return c.json({ ok: true })
+  })
+  .get('/api/stock', async (c) => {
+    const db = getDb(c.env.DB)
+    const all = await db.select({ id: products.id, code: products.code, name: products.name, active: products.active }).from(products).orderBy(products.code)
+    const ins = await db.select({ product: billLines.product, date: purchaseBills.billDate, qty: billLines.qty }).from(billLines)
+      .innerJoin(purchaseBills, eq(purchaseBills.id, billLines.bill)).where(and(eq(purchaseBills.status, 'confirmed'), isNotNull(billLines.product)))
+    const outs = await db.select({ product: saleLines.product, date: dailyReports.businessDate, qty: saleLines.qty }).from(saleLines)
+      .innerJoin(dailyReports, eq(dailyReports.id, saleLines.report)).where(and(eq(dailyReports.status, 'confirmed'), isNotNull(saleLines.product)))
+    const counts = (await db.select().from(stockCounts)).map((x) => ({ product: x.product, date: thaiDate(x.countedAt), qty: x.qty }))
+    const today = thaiDate(Date.now())
+    const rows = stockOf(all.map((p) => p.id), ins as Move[], outs as Move[], counts, today)
+    return c.json({ today, rows: rows.map((r, i) => ({ ...r, code: all[i]!.code, name: all[i]!.name, active: all[i]!.active })) })
+  })
+  .post('/api/stock/counts', async (c) => {
+    const { date, counts } = await body(c)
+    const ok = (x: unknown) => { const v = x as { product: number; qty: number }; return !!v && Number.isInteger(v.product) && Number.isInteger(v.qty) && v.qty >= 0 }
+    if (!isDate(date) || !Array.isArray(counts) || !counts.length || !counts.every(ok)) return c.json({ error: 'ต้องมีวันที่ และจำนวนที่นับเป็นจำนวนเต็ม 0 ขึ้นไป' }, 400)
+    const db = getDb(c.env.DB)
+    const list = counts as { product: number; qty: number }[]
+    const ids = [...new Set(list.map((x) => x.product))]
+    if ((await db.select({ id: products.id }).from(products).where(inArray(products.id, ids))).length !== ids.length) return c.json({ error: 'มีรหัสสินค้าที่ไม่มีในระบบ' }, 400)
+    const counted = await db.select({ product: stockCounts.product }).from(stockCounts).where(inArray(stockCounts.product, ids))
+    // Noon Thai time on the count date, so thaiDate() gives the same date back
+    const countedAt = Date.parse(`${date}T12:00:00+07:00`)
+    for (const x of list) await db.insert(stockCounts).values({ product: x.product, qty: x.qty, countedAt, isInitial: !counted.some((k) => k.product === x.product) })
+    await audit(db, c.get('email'), 'stock_counts', date as string, 'insert', null, { counts: list })
     return c.json({ ok: true })
   })
   .route('/', review)

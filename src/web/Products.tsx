@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { missingFields } from '@/domain/product'
-import { baht, call, numOrNull } from './lib'
+import { baht, call, numOrNull, shrinkPhoto } from './lib'
 
 type Product = {
   id: number; code: string; category: string; name: string; nameEn: string | null; aliases: string[]
@@ -53,7 +53,8 @@ export function Products() {
   const addPhoto = (p: Product, input: HTMLInputElement) => {
     const file = input.files?.[0]
     if (file) act(async () => {
-      const r = await fetch(`/api/products/${p.id}/photos`, { method: 'POST', headers: { 'content-type': file.type }, body: file })
+      const photo = await shrinkPhoto(file)
+            const r = await fetch(`/api/products/${p.id}/photos`, { method: 'POST', headers: { 'content-type': photo.type }, body: photo })
       input.value = ''
       if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? 'อัปโหลดไม่สำเร็จ')
     }, `เพิ่มรูป ${p.code} แล้ว`)

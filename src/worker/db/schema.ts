@@ -88,6 +88,20 @@ export const purchaseBills = sqliteTable('purchase_bills', {
   createdAt: createdAt(),
 })
 
+/** Items on a purchase bill, read by Claude; lines with a product count as stock received once the bill is confirmed. */
+export const billLines = sqliteTable(
+  'bill_lines',
+  {
+    id: id(),
+    bill: integer('bill').notNull().references(() => purchaseBills.id),
+    product: integer('product').references(() => products.id),
+    rawText: text('raw_text').notNull(),
+    qty: integer('qty').notNull(),
+    unitCost: integer('unit_cost').notNull(),
+  },
+  (t) => [index('bill_lines_bill_idx').on(t.bill)],
+)
+
 export const images = sqliteTable('images', {
   id: id(),
   source: text('source', { enum: ['line', 'bill_upload', 'product_upload'] }).notNull(),
