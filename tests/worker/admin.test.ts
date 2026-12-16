@@ -34,12 +34,47 @@ describe('products', () => {
     expect(p.completeness).toBe('partial')
   })
 
+  it('moves a product to another category: new code, old code kept as a nickname and never reused', async () => {
+    await seedBase(getDb(env.DB))
+    const a = await (await send('POST', '/api/products', { category: 'TY', name: 'ของเล่น' })).json<Product>()
+    const moved = await (await send('PATCH', `/api/products/${a.id}`, { category: 'NE' })).json<Product & { category: string }>()
+    expect([moved.code, moved.category]).toEqual(['NE-001', 'NE'])
+    expect(moved.aliases).toEqual([a.code])
+    const b = await (await send('POST', '/api/products', { category: 'TY', name: 'ของเล่น 2' })).json<Product>()
+    expect(b.code).not.toBe(a.code)
+    expect((await send('PATCH', `/api/products/${a.id}`, { category: 'ZZ' })).status).toBe(400)
+  })
+
   it('rejects a missing name, unknown category, bad price, or unknown product', async () => {
     await seedBase(getDb(env.DB))
     expect((await send('POST', '/api/products', { category: 'BR', name: ' ' })).status).toBe(400)
     expect((await send('POST', '/api/products', { category: 'ZZ', name: 'x' })).status).toBe(400)
     expect((await send('POST', '/api/products', { category: 'BR', name: 'x', price: -5 })).status).toBe(400)
     expect((await send('PATCH', '/api/products/9999', { price: 5 })).status).toBe(404)
+  })
+})
+
+describe('categories', () => {
+  it('adds, renames and deletes an unused category', async () => {
+    await seedBase(getDb(env.DB))
+    expect((await send('POST', '/api/categories', { code: 'KC', name: 'Keychain' })).status).toBe(200)
+    const p = await (await send('POST', '/api/products', { category: 'KC', name: 'พวงกุญแจ' })).json<Product>()
+    expect(p.code).toBe('KC-001')
+    expect((await send('PATCH', '/api/categories/KC', { name: 'Key chain' })).status).toBe(200)
+    const list = await (await SELF.fetch('https://x/api/products')).json<{ categories: { code: string; name: string }[] }>()
+    expect(list.categories.find((c) => c.code === 'KC')?.name).toBe('Key chain')
+    expect((await send('DELETE', '/api/categories/KC')).status).toBe(409)
+    expect((await send('POST', '/api/categories', { code: 'ZZ', name: 'Test' })).status).toBe(200)
+    expect((await send('DELETE', '/api/categories/ZZ')).status).toBe(200)
+  })
+
+  it('rejects a bad or duplicate code and an empty name', async () => {
+    await seedBase(getDb(env.DB))
+    expect((await send('POST', '/api/categories', { code: 'br', name: 'x' })).status).toBe(400)
+    expect((await send('POST', '/api/categories', { code: 'ABC', name: 'x' })).status).toBe(400)
+    expect((await send('POST', '/api/categories', { code: 'BR', name: 'x' })).status).toBe(409)
+    expect((await send('POST', '/api/categories', { code: 'QQ', name: ' ' })).status).toBe(400)
+    expect((await send('PATCH', '/api/categories/NOPE', { name: 'x' })).status).toBe(404)
   })
 })
 

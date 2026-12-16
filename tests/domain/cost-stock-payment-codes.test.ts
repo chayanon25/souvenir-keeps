@@ -36,6 +36,7 @@ describe('codes', () => {
     expect(isValidCode('ZZ-001')).toBe(false)
     expect(nextCode('BR', ['BR-001', 'BR-004', 'MG-002'])).toBe('BR-005')
     expect(nextCode('WD', [])).toBe('WD-001')
-    expect(() => nextCode('ZZ', [])).toThrow()
+    expect(nextCode('ZZ', [])).toBe('ZZ-001')
+    expect(() => nextCode('br', [])).toThrow()
   })
 })

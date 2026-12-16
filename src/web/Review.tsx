@@ -29,10 +29,12 @@ export function Review() {
     fetch('/api/review').then(async (r) => r.ok && setDays(await r.json()))
     fetch('/api/products').then(async (r) => r.ok && setCatalog(((await r.json()) as { products: Product[] }).products.filter((p) => p.active)))
   }, [version])
+  // No list step: open the chosen day, else the oldest waiting one
+  const current = openId !== null && days?.some((d) => d.id === openId) ? openId : (days?.[0]?.id ?? null)
   useEffect(() => {
-    if (openId === null) return setDay(null)
-    fetch(`/api/review/${openId}`).then(async (r) => r.ok && setDay(await r.json()))
-  }, [openId, version])
+    if (current === null) return setDay(null)
+    fetch(`/api/review/${current}`).then(async (r) => r.ok && setDay(await r.json()))
+  }, [current, version])
 
   const act = async (job: () => Promise<unknown>, done?: string) => {
     setMsg(null)
@@ -56,29 +58,22 @@ export function Review() {
 
   return (
     <>
-      <Sea eyebrow={<><a href="#/">กลับหน้าแรก</a> · จากไลน์</>} title={day ? `ตรวจยอด ${dayLabel(day.report.businessDate)}` : 'รอตรวจ'} kpiLabel={day ? 'รวมที่อ่านได้' : 'วันรอตรวจ'} kpi={day ? baht(day.lines.reduce((t, l) => t + l.lineTotal, 0)) : String(days.length)} />
+      <Sea eyebrow={<><a href="#/">กลับหน้าแรก</a> · จากไลน์</>} title={day ? `ตรวจยอด ${dayLabel(day.report.businessDate)}` : 'ไม่มีอะไรรอตรวจ'} kpiLabel={day ? 'รวมที่อ่านได้' : 'วันรอตรวจ'} kpi={day ? baht(day.lines.reduce((t, l) => t + l.lineTotal, 0)) : String(days.length)} />
       {msg && <p role={msg.ok ? 'status' : 'alert'} className={msg.ok ? 'ok' : 'alert'}>{msg.text}</p>}
 
-      {!day && (
-        <div className="card">
-          {days.length === 0 ? <p className="sub">ไม่มีวันที่รอตรวจ</p> : (
-            <div className="list">
-              {days.map((d) => (
-                <button key={d.id} className="list-item" onClick={() => { setMsg(null); setOpenId(d.id) }}>
-                  <b>{dayLabel(d.date)}</b>
-                  <span className={`tag ${d.status === 'parse_failed' ? 'bad' : ''}`}>{STATUS[d.status] ?? d.status}</span>
-                  <span className="sub">{d.photos} รูป · {d.lines} รายการ{d.needsReview ? ` · ต้องเลือกรหัส ${d.needsReview}` : ''}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+      {days.length === 0 && <div className="card"><p className="sub">ไม่มีวันที่รอตรวจ</p></div>}
+      {days.length > 1 && (
+        <nav className="chips" aria-label="วันที่รอตรวจ">
+          {days.map((d) => (
+            <button key={d.id} type="button" className={`chip${d.id === current ? ' on' : ''}`} aria-current={d.id === current ? 'true' : undefined} onClick={() => { setMsg(null); setOpenId(d.id) }}>
+              {dayLabel(d.date)} · {STATUS[d.status] ?? d.status}
+            </button>
+          ))}
+        </nav>
       )}
 
       {day && (
         <>
-          <p><button className="link back" onClick={() => setOpenId(null)}>กลับไปรายการ</button></p>
-          <h2 className="section">{dayLabel(day.report.businessDate)} · {STATUS[day.report.status] ?? day.report.status}</h2>
 
           {pending.length > 0 && (
             <div className="alert">
@@ -90,10 +85,10 @@ export function Review() {
           )}
 
           <div className="review">
-            <div className="card photos">
-              <h2>รูปและข้อความ</h2>
+            <div className="card shots">
+              <h2>รูปและข้อความ <span className="tag">{STATUS[day.report.status] ?? day.report.status}</span></h2>
               {day.messages.map((m) => m.type === 'image'
-                ? <a key={m.id} href={`/api/images/${m.imageId}`} target="_blank" rel="noreferrer"><img src={`/api/images/${m.imageId}`} alt={`รูปจาก ${m.sender ?? 'ไลน์'}`} loading="lazy" /></a>
+                ? <a key={m.id} href={`/api/images/${m.imageId}`} target="_blank" rel="noreferrer"><img src={`/api/images/${m.imageId}`} alt={`รูปจาก ${m.sender ?? 'ไลน์'} กดเพื่อดูเต็มจอ`} loading="lazy" /></a>
                 : <p key={m.id} className="bubble"><span className="sub">{m.sender}</span><br />{m.text}</p>)}
             </div>
 

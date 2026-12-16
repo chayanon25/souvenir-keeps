@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono'
 import { appName } from '../domain/health'
 import { monthlyPnl } from '../domain/pnl'
-import { CATEGORY_CODES, nextCode } from '../domain/codes'
+import { CATEGORY_RE, nextCode } from '../domain/codes'
 import { completenessOf } from '../domain/product'
 import { stockOf, type Move } from '../domain/stock'
 import { clashes, type RateKind } from '../domain/rates'
@@ -25,6 +25,10 @@ export type { Env } from './http'
 const RATE_KINDS: RateKind[] = ['rent', 'daily_wage', 'card_fee_pct']
 const thaiDate = (ms: number) => new Date(ms + 7 * 3600_000).toISOString().slice(0, 10)
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/
+type Db = ReturnType<typeof getDb>
+const categoryExists = async (db: Db, code: string) => (await db.$count(categories, eq(categories.code, code))) > 0
+// Codes a product moved away from live on as nicknames, so they count as used too
+const usedCodes = async (db: Db) => (await db.select({ code: products.code, aliases: products.aliases }).from(products)).flatMap((p) => [p.code, ...p.aliases])
 
 
 function monthsBetween(from: string, to: string): string[] {
@@ -256,6 +260,37 @@ export const app = new Hono<AppEnv>()
     if (gone) await audit(db, c.get('email'), 'expenses', id, 'delete', gone, null)
     return c.json({ ok: true })
   })
+  .post('/api/categories', async (c) => {
+    const { code, name } = await body(c)
+    if (typeof code !== 'string' || !CATEGORY_RE.test(code) || typeof name !== 'string' || !name.trim())
+      return c.json({ error: 'รหัสหมวดต้องเป็นอักษรอังกฤษตัวใหญ่ 2 ตัว และต้องมีชื่อ' }, 400)
+    const db = getDb(c.env.DB)
+    if (await categoryExists(db, code)) return c.json({ error: `มีหมวด ${code} อยู่แล้ว` }, 409)
+    const values = { code, name: name.trim() }
+    await db.insert(categories).values(values)
+    await audit(db, c.get('email'), 'categories', code, 'insert', null, values)
+    return c.json(values)
+  })
+  .patch('/api/categories/:code', async (c) => {
+    const code = c.req.param('code')
+    const { name } = await body(c)
+    if (typeof name !== 'string' || !name.trim()) return c.json({ error: 'ต้องมีชื่อหมวด' }, 400)
+    const db = getDb(c.env.DB)
+    const [old] = await db.select().from(categories).where(eq(categories.code, code))
+    if (!old) return c.json({ error: 'ไม่พบหมวด' }, 404)
+    const [row] = await db.update(categories).set({ name: name.trim() }).where(eq(categories.code, code)).returning()
+    await audit(db, c.get('email'), 'categories', code, 'update', old, row)
+    return c.json(row)
+  })
+  .delete('/api/categories/:code', async (c) => {
+    const code = c.req.param('code')
+    const db = getDb(c.env.DB)
+    // Retired products keep their category, so a category any product ever used stays
+    if (await db.$count(products, eq(products.category, code))) return c.json({ error: 'ลบไม่ได้ ยังมีสินค้าในหมวดนี้ ย้ายสินค้าไปหมวดอื่นก่อน' }, 409)
+    const [gone] = await db.delete(categories).where(eq(categories.code, code)).returning()
+    if (gone) await audit(db, c.get('email'), 'categories', code, 'delete', gone, null)
+    return c.json({ ok: true })
+  })
   .get('/api/products', async (c) => {
     const db = getDb(c.env.DB)
     return c.json({
@@ -291,10 +326,10 @@ export const app = new Hono<AppEnv>()
   })
   .post('/api/products', async (c) => {
     const { category, name, nameEn, price = null, unitCost = null, supplier = null, note } = await body(c)
-    if (typeof category !== 'string' || !(CATEGORY_CODES as readonly string[]).includes(category) || typeof name !== 'string' || !name.trim() || !isMoney(price) || !isMoney(unitCost) || (supplier !== null && typeof supplier !== 'string'))
-      return c.json({ error: 'ต้องมีหมวดและชื่อ ราคา/ทุนเป็นจำนวนเต็มบาท' }, 400)
     const db = getDb(c.env.DB)
-    const codes = (await db.select({ code: products.code }).from(products)).map((p) => p.code)
+    if (typeof category !== 'string' || !(await categoryExists(db, category)) || typeof name !== 'string' || !name.trim() || !isMoney(price) || !isMoney(unitCost) || (supplier !== null && typeof supplier !== 'string'))
+      return c.json({ error: 'ต้องมีหมวดและชื่อ ราคา/ทุนเป็นจำนวนเต็มบาท' }, 400)
+    const codes = await usedCodes(db)
     const facts = { price: price as number | null, unitCost: unitCost as number | null, supplier: (supplier as string | null) || null }
     const values = {
       code: nextCode(category, codes), category, name: name.trim(), nameEn: typeof nameEn === 'string' && nameEn.trim() ? nameEn.trim() : null,
@@ -321,12 +356,17 @@ export const app = new Hono<AppEnv>()
     const price = b.price === undefined ? old.price : b.price
     const unitCost = b.unitCost === undefined ? old.unitCost : b.unitCost
     const aliases = b.aliases === undefined ? old.aliases : b.aliases
-    if (!name || !isMoney(price) || !isMoney(unitCost) || !Array.isArray(aliases) || !aliases.every((a) => typeof a === 'string') || (b.active !== undefined && typeof b.active !== 'boolean'))
+    const category = b.category === undefined ? old.category : b.category
+    if (!name || !isMoney(price) || !isMoney(unitCost) || !Array.isArray(aliases) || !aliases.every((a) => typeof a === 'string') || (b.active !== undefined && typeof b.active !== 'boolean') || typeof category !== 'string' || !(await categoryExists(db, category)))
       return c.json({ error: 'ข้อมูลไม่ถูกต้อง' }, 400)
     const facts = { price: price as number | null, unitCost: unitCost as number | null, supplier: text(b.supplier, old.supplier) }
-    // Code and category are never changed: codes are written on paper and must stay stable
+    const cleanAliases = (aliases as string[]).map((a) => a.trim()).filter(Boolean)
+    // Moving category gives the next code there; the old code stays as a nickname so old paper still matches and it is never reused
+    const moved = category !== old.category
     const values = {
-      name, nameEn: text(b.nameEn, old.nameEn), ...facts, aliases: (aliases as string[]).map((a) => a.trim()).filter(Boolean),
+      name, nameEn: text(b.nameEn, old.nameEn), ...facts, category,
+      code: moved ? nextCode(category, await usedCodes(db)) : old.code,
+      aliases: moved && !cleanAliases.includes(old.code) ? [...cleanAliases, old.code] : cleanAliases,
       costStatus: facts.unitCost === null ? ('unknown' as const) : old.unitCost === facts.unitCost ? old.costStatus : ('confirmed' as const),
       completeness: completenessOf(facts), note: text(b.note, old.note), active: (b.active as boolean | undefined) ?? old.active,
     }

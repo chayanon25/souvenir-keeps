@@ -25,7 +25,7 @@ export function Today({ children }: { children?: React.ReactNode }) {
     fetch(`/api/months/${month}/entries`).then(async (r) => r.ok && setDrafts(((await r.json()) as { bills: { status: string; total: number; vendor: string }[] }).bills.filter((b) => b.status === 'draft')))
   }, [month, version])
 
-  const missing = data ? missingDays(month, data.daily.rows.map((r) => r.date), today) : []
+  const missing = data ? missingDays(month, [...data.daily.rows.map((r) => r.date), ...waiting.map((w) => w.date)], today) : []
   const saved = data?.daily.rows.find((r) => r.date === date)
 
   const save = async (e: React.FormEvent<HTMLFormElement>) => {

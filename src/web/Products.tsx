@@ -73,11 +73,14 @@ export function Products() {
           <h2>แก้ {editing.code}</h2>
           <form className="row" onSubmit={(e) => save(e, async (f) => {
             await call('PATCH', `/api/products/${editing.id}`, {
-              name: val(f, 'name').value, nameEn: val(f, 'nameEn').value, price: numOrNull(val(f, 'price').value), unitCost: numOrNull(val(f, 'unitCost').value),
+              category: val(f, 'category').value, name: val(f, 'name').value, nameEn: val(f, 'nameEn').value, price: numOrNull(val(f, 'price').value), unitCost: numOrNull(val(f, 'unitCost').value),
               supplier: val(f, 'supplier').value, aliases: val(f, 'aliases').value.split(','), note: val(f, 'note').value, active: val(f, 'active').checked,
             })
             return `บันทึก ${editing.code} แล้ว`
           })}>
+            <label>หมวด<select name="category" defaultValue={editing.category}>
+              {data.categories.map((c) => <option key={c.code} value={c.code}>{c.code} {c.name}</option>)}
+            </select></label>
             <label>ชื่อ<input name="name" required defaultValue={editing.name} /></label>
             <label>ชื่ออังกฤษ<input name="nameEn" defaultValue={editing.nameEn ?? ''} /></label>
             <label>ราคาขาย<input name="price" type="number" inputMode="numeric" min={0} step={1} defaultValue={editing.price ?? ''} /></label>
@@ -92,7 +95,7 @@ export function Products() {
             <button>บันทึก</button>
             <button type="button" className="secondary" onClick={() => setEditing(null)}>ยกเลิก</button>
           </form>
-          <p className="note">รหัสและหมวดแก้ไม่ได้ เพราะเขียนอยู่บนกระดาษแล้ว</p>
+          <p className="note">เปลี่ยนหมวดแล้วสินค้าจะได้รหัสใหม่ของหมวดนั้น รหัสเดิมเก็บไว้ในชื่อเล่น จึงไม่ถูกใช้ซ้ำ และใบจดเก่ายังอ่านตรง</p>
           <h3>รูปสินค้า</h3>
           <div className="photos">
             {photosOf(editing.id).map((x) => (
@@ -170,6 +173,39 @@ export function Products() {
           </table></div>
         )}
       </div>
+      <details className="card">
+        <summary><h2>หมวดสินค้า ({data.categories.length})</h2></summary>
+        <div className="scroll"><table>
+          <thead><tr><th>รหัสหมวด</th><th>ชื่อ</th><th className="r">สินค้า</th><th /></tr></thead>
+          <tbody>
+            {data.categories.map((c) => {
+              const used = data.products.filter((p) => p.category === c.code).length
+              return (
+                <tr key={c.code}>
+                  <td className="num">{c.code}</td>
+                  <td>{c.name}</td>
+                  <td className="r num">{used}</td>
+                  <td className="r">
+                    <button className="link" onClick={() => { const name = prompt(`ชื่อใหม่ของหมวด ${c.code}`, c.name); if (name?.trim()) act(() => call('PATCH', `/api/categories/${c.code}`, { name }), `แก้ชื่อหมวด ${c.code} แล้ว`) }}>แก้ชื่อ</button>
+                    {used === 0 && <button className="link" onClick={() => confirm(`ลบหมวด ${c.code} ${c.name}?`) && act(() => call('DELETE', `/api/categories/${c.code}`), `ลบหมวด ${c.code} แล้ว`)}>ลบ</button>}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table></div>
+        <h3>เพิ่มหมวด</h3>
+        <form className="row" onSubmit={(e) => save(e, async (f) => {
+          const code = val(f, 'code').value.trim().toUpperCase()
+          await call('POST', '/api/categories', { code, name: val(f, 'catName').value })
+          return `เพิ่มหมวด ${code} แล้ว`
+        })}>
+          <label>รหัสหมวด (อังกฤษ 2 ตัว)<input name="code" required pattern="[A-Za-z]{2}" maxLength={2} placeholder="KC" style={{ textTransform: 'uppercase', width: '7rem' }} /></label>
+          <label>ชื่อหมวด<input name="catName" required placeholder="Keychain" /></label>
+          <button>เพิ่มหมวด</button>
+        </form>
+        <p className="note">ลบได้เฉพาะหมวดที่ยังไม่มีสินค้า รหัสหมวดแก้ไม่ได้ เพราะเป็นตัวหน้าของรหัสสินค้า ถ้าพิมพ์ผิดให้ลบแล้วเพิ่มใหม่</p>
+      </details>
     </>
   )
 }

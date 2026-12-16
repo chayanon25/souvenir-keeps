@@ -116,9 +116,14 @@ form.quick{border:2px solid var(--teal)}
 .list{display:grid;gap:8px}
 .list-item{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-height:56px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);font:inherit;text-align:left;cursor:pointer}
 .tag.bad{background:var(--org);color:#fff}
-.review{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.review{display:grid;gap:16px;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start}
+@media (max-width:1000px){.review{grid-template-columns:1fr}}
+.chips[aria-label]{margin-bottom:14px}
 .review .card{margin:0}
-.photos img{display:block;width:100%;border-radius:10px;margin-bottom:10px;border:1px solid var(--line)}
+/* Sales photo is what the owner checks every line against, so it gets the big column and stays in view while scrolling */
+.shots{position:sticky;top:12px}
+.shots img{display:block;width:100%;max-height:calc(100vh - 120px);object-fit:contain;background:var(--bg);border-radius:10px;margin-bottom:10px;border:1px solid var(--line);cursor:zoom-in}
+.review td .link+.link,td.r .link+.link{margin-left:10px}
 .bubble{background:var(--bg);border-radius:10px;padding:8px 12px;margin:0 0 10px}
 tr.needs td{background:color-mix(in srgb,var(--org) 10%,transparent)}
 .review select,.review input.mini{min-height:40px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;max-width:16rem}
