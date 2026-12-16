@@ -105,7 +105,7 @@ export async function readReport(deps: { db: Db; images: R2Bucket; reader: Sales
     const rows = toSaleLines(parsed, catalog).map((l) => ({ ...l, report: reportId }))
     await db.batch([
       db.delete(saleLines).where(and(eq(saleLines.report, reportId), notInArray(saleLines.rawText, [WEB_NOTE, IMPORT_NOTE]))),
-      ...(rows.length ? [db.insert(saleLines).values(rows)] : []),
+      ...rows.map((r) => db.insert(saleLines).values(r)), // one statement per line: D1 caps bound values at 100 per statement
       db.update(dailyReports).set({ status: 'pending_review', parseAttempts: attempts, writtenTotal: parsed.writtenTotal, writtenWage: parsed.writtenWage, writtenNet: parsed.writtenNet }).where(eq(dailyReports.id, reportId)),
     ])
     return 'pending_review'

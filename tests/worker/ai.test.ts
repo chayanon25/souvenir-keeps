@@ -36,6 +36,13 @@ describe('readReport', () => {
     expect(r).toMatchObject({ status: 'pending_review', writtenTotal: 200, parseAttempts: 2 })
   })
 
+  it('saves a full notebook page (more lines than D1 allows values in one statement)', async () => {
+    const { db, id, code } = await dayWithMessage('2026-12-25')
+    const lines = Array.from({ length: 15 }, (_, i) => ({ raw_text: `item ${i}`, qty: 1, unit_price: 100, payment_method: 'cash', product_code: code, confidence: 0.9 }))
+    expect(await readReport({ db, images: env.IMAGES, reader: reader({ written_total: 1500, lines }) }, id)).toBe('pending_review')
+    expect(await db.select().from(saleLines).where(eq(saleLines.report, id))).toHaveLength(15)
+  })
+
   it('marks the day read-failed when the AI errors or answers nonsense, keeping nothing half-filled', async () => {
     const { db, id } = await dayWithMessage('2026-12-21')
     expect(await readReport({ db, images: env.IMAGES, reader: reader(new Error('down')) }, id)).toBe('parse_failed')
