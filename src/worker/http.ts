@@ -1,3 +1,4 @@
+import type { MonthPnl } from '@/domain/pnl'
 import type { Db } from './db/client'
 import { and, eq, isNull } from 'drizzle-orm'
 import { auditLog, monthClosings } from './db/schema'
@@ -38,7 +39,13 @@ export async function audit(db: Db, by: string, tableName: string, rowId: string
 
 /** A closed month is locked: nothing that changes its figures may be written until the owner reopens it with a reason. */
 export async function monthClosed(db: Db, month: string): Promise<boolean> {
-  return (await db.select({ id: monthClosings.id }).from(monthClosings).where(and(eq(monthClosings.month, month), isNull(monthClosings.reopenedAt)))).length > 0
+  return (await closedSnapshot(db, month)) !== null
+}
+
+/** The P&L saved when the month was closed, or null while it is open. Closed months show this, so later rate edits cannot change them. */
+export async function closedSnapshot(db: Db, month: string): Promise<MonthPnl | null> {
+  const [row] = await db.select({ snapshot: monthClosings.snapshot }).from(monthClosings).where(and(eq(monthClosings.month, month), isNull(monthClosings.reopenedAt)))
+  return row ? (row.snapshot as unknown as MonthPnl) : null
 }
 
 export const CLOSED_ERROR = 'เดือนนี้ปิดแล้ว ต้องเปิดเดือนก่อนแก้'

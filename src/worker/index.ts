@@ -4,9 +4,9 @@ import { monthlyPnl } from '../domain/pnl'
 import { CATEGORY_CODES, nextCode } from '../domain/codes'
 import { completenessOf } from '../domain/product'
 import { clashes, type RateKind } from '../domain/rates'
-import { and, desc, eq, min } from 'drizzle-orm'
+import { and, desc, eq, inArray, like, min } from 'drizzle-orm'
 import { verifyAccessJwt } from './access'
-import { audit, body, CLOSED_ERROR, isBaht, isDate, isId, isMoney, monthClosed, type AppEnv, type Env } from './http'
+import { audit, body, closedSnapshot, CLOSED_ERROR, isBaht, isDate, isId, isMoney, monthClosed, type AppEnv, type Env } from './http'
 import { review } from './review'
 import { handleEvents, lineApi, verifySignature, type LineEvent } from './line'
 import { readerFor, retryReads } from './ai'
@@ -69,13 +69,15 @@ export const app = new Hono<AppEnv>()
     const [first] = await db.select({ d: min(dailyReports.businessDate) }).from(dailyReports)
     if (!first?.d) return c.json([])
     // shortcut: one query set per month, fine for a few years of months; aggregate in SQL if it gets slow
-    const months = await Promise.all(monthsBetween(first.d.slice(0, 7), to).map(async (m) => monthlyPnl(await loadMonthInput(db, m))))
+    const months = await Promise.all(monthsBetween(first.d.slice(0, 7), to).map(async (m) => (await closedSnapshot(db, m)) ?? monthlyPnl(await loadMonthInput(db, m))))
     return c.json(months.map(({ month, sales, profit, beforePurchases }) => ({ month, sales, profit, beforePurchases })))
   })
   .get('/api/months/:month', async (c) => {
     const month = c.req.param('month')
     if (!MONTH_RE.test(month)) return c.json({ error: 'month must be YYYY-MM' }, 400)
     const db = getDb(c.env.DB)
+    const snap = await closedSnapshot(db, month)
+    if (snap) return c.json({ ...snap, closed: true })
     const input = await loadMonthInput(db, month)
     try {
       return c.json({ ...monthlyPnl(input), closed: await monthClosed(db, month) })
@@ -89,6 +91,12 @@ export const app = new Hono<AppEnv>()
     const month = c.req.param('month')
     if (!MONTH_RE.test(month)) return c.json({ error: 'month must be YYYY-MM' }, 400)
     const db = getDb(c.env.DB)
+    // Nothing may be locked out of the month: every day reviewed, every bill photo confirmed or deleted
+    const waitingDays = await db.select({ d: dailyReports.businessDate }).from(dailyReports)
+      .where(and(like(dailyReports.businessDate, `${month}-%`), inArray(dailyReports.status, ['received', 'parsed', 'parse_failed', 'pending_review'])))
+    const drafts = await db.select({ id: purchaseBills.id }).from(purchaseBills).where(and(eq(purchaseBills.paidMonth, month), eq(purchaseBills.status, 'draft')))
+    if (waitingDays.length || drafts.length)
+      return c.json({ error: [waitingDays.length && `ยังมีวันรอตรวจ: ${waitingDays.map((w) => w.d).join(', ')}`, drafts.length && `ยังมีบิลร่าง ${drafts.length} ใบ`].filter(Boolean).join(' / ') + ' ปิดเดือนไม่ได้' }, 409)
     let snapshot
     try {
       snapshot = monthlyPnl(await loadMonthInput(db, month))

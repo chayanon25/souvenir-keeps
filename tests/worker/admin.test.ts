@@ -104,4 +104,26 @@ describe('month closing', () => {
     expect((await send('PUT', '/api/days/2026-11-03', { sales: 600 })).status).toBe(200)
     expect((await send('POST', '/api/months/2026-11/reopen', { reason: 'again' })).status).toBe(409)
   })
+
+  it('refuses to close while a day waits for review or a bill photo is still a draft', async () => {
+    await seedBase(getDb(env.DB))
+    await env.DB.prepare("INSERT INTO daily_reports (business_date, status) VALUES ('2026-10-05', 'pending_review')").run()
+    const r = await send('POST', '/api/months/2026-10/close')
+    expect(r.status).toBe(409)
+    expect((await r.json<{ error: string }>()).error).toContain('2026-10-05')
+    await env.DB.prepare("UPDATE daily_reports SET status = 'confirmed' WHERE business_date = '2026-10-05'").run()
+    await env.DB.prepare("INSERT INTO purchase_bills (bill_date, paid_month, vendor, total, status) VALUES ('2026-10-07', '2026-10', '(รออ่าน)', 0, 'draft')").run()
+    expect((await send('POST', '/api/months/2026-10/close')).status).toBe(409)
+  })
+
+  it('shows the figures as they were at closing, even if rates change later', async () => {
+    await seedBase(getDb(env.DB))
+    await send('PUT', '/api/days/2026-09-03', { sales: 5000 })
+    await send('POST', '/api/months/2026-09/close')
+    const before = await (await send('GET', '/api/months/2026-09')).json<{ profit: number }>()
+    await env.DB.prepare("UPDATE rate_settings SET amount = amount + 1000 WHERE kind = 'rent'").run()
+    expect(await (await send('GET', '/api/months/2026-09')).json()).toMatchObject({ profit: before.profit, closed: true })
+    const list = await (await send('GET', '/api/months?to=2026-09')).json<{ month: string; profit: number }[]>()
+    expect(list.find((m) => m.month === '2026-09')?.profit).toBe(before.profit)
+  })
 })
