@@ -106,7 +106,7 @@ export async function loadMonthInput(db: Db, month: string): Promise<MonthInput>
     status: r.status === 'closed' ? 'closed' : 'confirmed',
     sales: lines.filter((l) => l.report === r.id).reduce((s, l) => s + l.lineTotal, 0),
   }))
-  const bills = await db.select().from(purchaseBills).where(eq(purchaseBills.paidMonth, month))
+  const bills = await db.select().from(purchaseBills).where(and(eq(purchaseBills.paidMonth, month), eq(purchaseBills.status, 'confirmed'))) // photo drafts wait for the owner
   const other = await db.select().from(expenses).where(and(eq(expenses.month, month), eq(expenses.category, 'other')))
   const rates = await db.select().from(rateSettings)
   const settings: RateSetting[] = rates.map((r) => ({ kind: r.kind, amount: r.amount, effectiveFromMonth: r.effectiveFromMonth, months: r.months ?? null }))

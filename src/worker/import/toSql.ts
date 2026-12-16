@@ -103,3 +103,11 @@ export function productsToSql(products: ImportProduct[]): string {
       .join(';\n') + ';\n'
   )
 }
+
+/** Vendor of a bill photo nobody has read yet; the Mac reader looks for it */
+export const BILL_UNREAD = '(รออ่าน)'
+
+/** SQL that fills a draft bill with what Claude read from its photo. It stays a draft until the owner confirms; a confirmed bill is never touched. */
+export function billReadToSql(billId: number, read: { billDate: string; vendor: string; total: number; hasReceipt: boolean }): string {
+  return `UPDATE purchase_bills SET bill_date = ${q(read.billDate)}, paid_month = ${q(read.billDate.slice(0, 7))}, vendor = ${q(read.vendor)}, total = ${q(read.total)}, has_receipt = ${q(read.hasReceipt)}, note = 'Claude อ่านจากรูป' WHERE id = ${q(billId)} AND status = 'draft';\n`
+}

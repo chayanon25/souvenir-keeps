@@ -13,7 +13,7 @@ function thisMonth() {
 }
 
 
-type Entries = { bills: { id: number; date: string; vendor: string; total: number; hasReceipt: boolean }[]; expenses: { id: number; date: string; amount: number; note: string | null }[] }
+type Entries = { bills: { id: number; date: string; vendor: string; total: number; hasReceipt: boolean; status: string; imageIds: number[] }[]; expenses: { id: number; date: string; amount: number; note: string | null }[] }
 
 const dayOf = (d: string) => Number(d.slice(8))
 
@@ -64,10 +64,35 @@ function EntryForms({ month, onChange, version }: { month: string; onChange: () 
         <label className="check"><input name="receipt" type="checkbox" defaultChecked />มีบิล</label>
         <button>เพิ่ม</button>
       </form>
+      <label className="row">ส่งรูปบิล (Claude บน Mac อ่านให้ตอนกลางคืน)
+        <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => {
+          const file = e.currentTarget.files?.[0]
+          const input = e.currentTarget
+          if (file) run(async () => {
+            const r = await fetch('/api/bills/photo', { method: 'POST', headers: { 'content-type': file.type }, body: file })
+            const d = (await r.json().catch(() => ({}))) as { error?: string }
+            input.value = ''
+            if (!r.ok) throw new Error(d.error ?? 'อัปโหลดไม่สำเร็จ')
+          })()
+        }} />
+      </label>
       {entries && entries.bills.length > 0 && (
         <div className="scroll"><table><tbody>
-          {entries.bills.map((b) => (
-            <tr key={b.id}><td>{dayOf(b.date)}</td><td>{b.vendor}{!b.hasReceipt && ' (ไม่มีบิล)'}</td><td className="r num">{baht(b.total)}</td>
+          {entries.bills.map((b) => b.status === 'draft' ? (
+            <tr key={b.id}><td colSpan={4}>
+              <form className="row" onSubmit={(e) => { const f = e; return run(() => call('PUT', `/api/bills/${b.id}`, { date: field(f, 'date').value, vendor: field(f, 'vendor').value, total: Number(field(f, 'total').value), hasReceipt: field(f, 'receipt').checked }))(e) }}>
+                <strong>ร่าง ยังไม่นับ</strong>
+                {b.imageIds.map((i) => <a key={i} href={`/api/images/${i}`} target="_blank" rel="noreferrer">ดูรูป</a>)}
+                <label>วันที่<input name="date" type="date" required defaultValue={b.date} /></label>
+                <label>ร้านที่ซื้อ<input name="vendor" required defaultValue={b.vendor === '(รออ่าน)' ? '' : b.vendor} placeholder="รอ Claude อ่าน" /></label>
+                <label>ยอดเงิน (บาท)<input name="total" type="number" inputMode="numeric" min={0} step={1} required defaultValue={b.vendor === '(รออ่าน)' ? '' : b.total} /></label>
+                <label className="check"><input name="receipt" type="checkbox" defaultChecked={b.hasReceipt} />มีบิล</label>
+                <button>ยืนยัน</button>
+                <button type="button" className="link" onClick={() => remove('บิล', `/api/bills/${b.id}`)()}>ลบ</button>
+              </form>
+            </td></tr>
+          ) : (
+            <tr key={b.id}><td>{dayOf(b.date)}</td><td>{b.vendor}{!b.hasReceipt && ' (ไม่มีบิล)'}{b.imageIds.map((i) => <a key={i} href={`/api/images/${i}`} target="_blank" rel="noreferrer"> รูป</a>)}</td><td className="r num">{baht(b.total)}</td>
               <td className="r"><button className="link" onClick={() => remove('บิล', `/api/bills/${b.id}`)()}>ลบ</button></td></tr>
           ))}
         </tbody></table></div>
@@ -103,7 +128,7 @@ async function exportCsv(data: MonthPnl, summary: [string, number, boolean?][]) 
     ...data.daily.rows.map((r) => [r.date, r.sales, r.margin, r.negative ? 'ติดลบ' : '']),
     [],
     ['วันที่บิล', 'ร้านที่ซื้อ', 'ยอดเงิน', 'มีบิล'],
-    ...e.bills.map((b) => [b.date, b.vendor, b.total, b.hasReceipt ? 'มี' : 'ไม่มี']),
+    ...e.bills.filter((b) => b.status !== 'draft').map((b) => [b.date, b.vendor, b.total, b.hasReceipt ? 'มี' : 'ไม่มี']),
     [],
     ['วันที่', 'ค่าใช้จ่ายอื่น', 'ยอดเงิน'],
     ...e.expenses.map((x) => [x.date, x.note, x.amount]),

@@ -15,9 +15,9 @@ import { backup, notifyOwner } from './cron'
 const CRON_MORNING_NOTICE = '0 1 * * *' // 08:00 Thai time, after the Mac's night read
 const CRON_WEEKLY_BACKUP = '0 20 * * 6' // Sunday 03:00 Thai time
 import { getDb } from './db/client'
-import { auditLog, categories, monthClosings, dailyReports, expenses, products, purchaseBills, rateSettings, saleLines, suppliers } from './db/schema'
+import { auditLog, categories, images, monthClosings, dailyReports, expenses, products, purchaseBills, rateSettings, saleLines, suppliers } from './db/schema'
 import { loadMonthInput } from './db/seed'
-import { WEB_NOTE } from './import/toSql'
+import { BILL_UNREAD, WEB_NOTE } from './import/toSql'
 
 export type { Env } from './http'
 
@@ -117,7 +117,7 @@ export const app = new Hono<AppEnv>()
     const bills = await db.select().from(purchaseBills).where(eq(purchaseBills.paidMonth, month)).orderBy(purchaseBills.billDate)
     const other = await db.select().from(expenses).where(and(eq(expenses.month, month), eq(expenses.category, 'other'))).orderBy(expenses.date)
     return c.json({
-      bills: bills.map(({ id, billDate, vendor, total, hasReceipt }) => ({ id, date: billDate, vendor, total, hasReceipt })),
+      bills: bills.map(({ id, billDate, vendor, total, hasReceipt, status, imageIds }) => ({ id, date: billDate, vendor, total, hasReceipt, status, imageIds })),
       expenses: other.map(({ id, date, amount, note }) => ({ id, date, amount, note })),
     })
   })
@@ -163,12 +163,46 @@ export const app = new Hono<AppEnv>()
     await audit(db, c.get('email'), 'purchase_bills', row!.id, 'insert', null, values)
     return c.json(row)
   })
+  .post('/api/bills/photo', async (c) => {
+    const contentType = c.req.header('content-type') ?? ''
+    if (!/^image\/(jpeg|png|webp)$/.test(contentType)) return c.json({ error: 'ต้องเป็นรูป JPEG, PNG หรือ WebP' }, 400)
+    const bytes = await c.req.arrayBuffer()
+    if (bytes.byteLength === 0 || bytes.byteLength > 10_000_000) return c.json({ error: 'รูปต้องไม่เกิน 10 MB' }, 400)
+    const db = getDb(c.env.DB)
+    const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('')
+    if ((await db.select({ id: images.id }).from(images).where(eq(images.sha256, sha))).length) return c.json({ error: 'รูปนี้อัปโหลดไปแล้ว' }, 409)
+    const today = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
+    const storagePath = `images/${today.slice(0, 4)}/${today.slice(5, 7)}/${sha}.${contentType.split('/')[1]}`
+    await c.env.IMAGES.put(storagePath, bytes, { httpMetadata: { contentType } })
+    // A draft with placeholder fields until Claude reads it on the Mac; drafts never count in profit
+    const [bill] = await db.insert(purchaseBills).values({ billDate: today, paidMonth: today.slice(0, 7), vendor: BILL_UNREAD, total: 0, status: 'draft' }).returning({ id: purchaseBills.id })
+    const [img] = await db.insert(images).values({ source: 'bill_upload', storagePath, sha256: sha, bytes: bytes.byteLength, receivedAt: Date.now(), uploadedBy: c.get('email'), billId: bill!.id }).returning({ id: images.id })
+    await db.update(purchaseBills).set({ imageIds: [img!.id] }).where(eq(purchaseBills.id, bill!.id))
+    await audit(db, c.get('email'), 'purchase_bills', bill!.id, 'insert', null, { photo: img!.id })
+    return c.json({ id: bill!.id, month: today.slice(0, 7) })
+  })
+  .put('/api/bills/:id', async (c) => {
+    const id = c.req.param('id')
+    const { date, vendor, total, hasReceipt } = await body(c)
+    if (!isId(id) || !isDate(date) || typeof vendor !== 'string' || !vendor.trim() || vendor.trim() === BILL_UNREAD || !isBaht(total)) return c.json({ error: 'ต้องมีวันที่ ร้าน และยอดเป็นจำนวนเต็มบาท' }, 400)
+    const db = getDb(c.env.DB)
+    const [old] = await db.select().from(purchaseBills).where(eq(purchaseBills.id, Number(id)))
+    if (!old) return c.json({ error: 'ไม่พบบิล' }, 404)
+    if ((await monthClosed(db, old.paidMonth)) || (await monthClosed(db, date.slice(0, 7)))) return c.json({ error: CLOSED_ERROR }, 409)
+    const values = { billDate: date, paidMonth: date.slice(0, 7), vendor: vendor.trim(), total, hasReceipt: hasReceipt !== false, status: 'confirmed' as const }
+    await db.update(purchaseBills).set(values).where(eq(purchaseBills.id, Number(id)))
+    await audit(db, c.get('email'), 'purchase_bills', id, 'confirm', { vendor: old.vendor, total: old.total, status: old.status }, values)
+    return c.json({ ok: true })
+  })
   .delete('/api/bills/:id', async (c) => {
     const id = c.req.param('id')
     if (!isId(id)) return c.json({ error: 'bad id' }, 400)
     const db = getDb(c.env.DB)
     const [bill] = await db.select({ month: purchaseBills.paidMonth }).from(purchaseBills).where(eq(purchaseBills.id, Number(id)))
     if (bill && (await monthClosed(db, bill.month))) return c.json({ error: CLOSED_ERROR }, 409)
+    // Photo bills: drop the image rows first (FK) and their R2 files
+    const imgs = await db.delete(images).where(eq(images.billId, Number(id))).returning({ path: images.storagePath })
+    if (imgs.length) await c.env.IMAGES.delete(imgs.map((i) => i.path))
     const [gone] = await db.delete(purchaseBills).where(eq(purchaseBills.id, Number(id))).returning()
     if (gone) await audit(db, c.get('email'), 'purchase_bills', id, 'delete', gone, null)
     return c.json({ ok: true })

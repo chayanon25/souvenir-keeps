@@ -13,6 +13,7 @@
     "cf-typegen": "wrangler types",
     "read:pending": "tsx scripts/claude-read.ts pending",
     "read:save": "tsx scripts/claude-read.ts save",
+    "read:save-bill": "tsx scripts/claude-read.ts save-bill",
     "seed:demo": "wrangler d1 migrations apply souvenir-keeps --local --persist-to .wrangler/demo && tsx scripts/seed-demo.ts",
     "db:migrate:local": "wrangler d1 migrations apply souvenir-keeps --local",
     "import:history": "tsx scripts/import-history.ts",

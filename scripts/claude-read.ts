@@ -2,6 +2,7 @@
  * Lets Claude (on the owner's Mac) read the sales photos staff sent on LINE, instead of a paid AI.
  *   pnpm read:pending <dir>        download every waiting day's photos + a prompt into <dir>/<report id>/
  *   pnpm read:save <id> <json>     check Claude's JSON reply and file it for review on the website
+ *   pnpm read:save-bill <id> <json> fill a bill photo draft with what Claude read ({bill_date, vendor, total, has_receipt})
  * Uses the remote D1/R2 through wrangler, so the owner must be logged in (wrangler login).
  */
 import { execFileSync } from 'node:child_process'
@@ -9,7 +10,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { prompt } from '../src/worker/ai'
 import { parseAiReport, toSaleLines } from '../src/domain/aiRead'
-import { readToSql } from '../src/worker/import/toSql'
+import { BILL_UNREAD, billReadToSql, readToSql } from '../src/worker/import/toSql'
 
 const wrangler = (args: string[]) => execFileSync('pnpm', ['exec', 'wrangler', ...args], { encoding: 'utf8', maxBuffer: 64 << 20 })
 const query = <T>(sql: string): T[] => JSON.parse(wrangler(['d1', 'execute', 'souvenir-keeps', '--remote', '--json', '--command', sql]))[0].results
@@ -18,6 +19,7 @@ const catalog = () =>
   query<{ id: number; code: string; name: string; aliases: string; price: number | null }>('SELECT id, code, name, aliases, price FROM products WHERE active = 1').map((p) => ({ ...p, aliases: JSON.parse(p.aliases) as string[] }))
 
 function pending(dir: string) {
+  pendingBills(dir)
   const days = query<{ id: number; business_date: string }>("SELECT id, business_date FROM daily_reports WHERE status IN ('received', 'parse_failed') ORDER BY business_date")
   if (!days.length) return console.log('ไม่มีวันที่รออ่าน')
   const cat = catalog()
@@ -35,6 +37,43 @@ function pending(dir: string) {
   }
 }
 
+const BILL_PROMPT = [
+  'คุณอ่านรูปบิลซื้อสินค้าเข้าร้านของฝาก (ใบเสร็จร้านส่ง หรือบิลเขียนมือ)',
+  'ตอบเป็น JSON เท่านั้น: {"bill_date": "YYYY-MM-DD", "vendor": str, "total": int, "has_receipt": bool}',
+  'bill_date: วันที่ในบิล ถ้าเป็นปี พ.ศ. ให้ลบ 543 ถ้าไม่มีวันที่ให้ใช้วันที่อัปโหลดในชื่อโฟลเดอร์',
+  'vendor: ชื่อร้านตามที่เขียนในบิล อ่านไม่ออกให้ใส่ "(อ่านไม่ออก)"',
+  'total: ยอดรวมทั้งบิลเป็นบาทเต็ม บวกรายการเทียบกับยอดรวมในบิล ถ้าไม่ตรงให้ใช้ยอดรวมที่เขียนในบิลและบอกเจ้าของ',
+  'has_receipt: true ถ้าเป็นบิล/ใบเสร็จจริง false ถ้าเป็นโน้ตที่เจ้าของจดเอง',
+].join('\n')
+
+function pendingBills(dir: string) {
+  const bills = query<{ id: number; bill_date: string; path: string }>(
+    `SELECT b.id, b.bill_date, i.storage_path AS path FROM purchase_bills b JOIN images i ON i.bill_id = b.id WHERE b.status = 'draft' AND b.vendor = '${BILL_UNREAD}' ORDER BY b.id`,
+  )
+  for (const b of bills) {
+    const out = join(dir, `bill-${b.id}`)
+    mkdirSync(out, { recursive: true })
+    wrangler(['r2', 'object', 'get', `souvenir-keeps-images/${b.path}`, '--remote', '--file', join(out, 'photo-1.jpg')])
+    writeFileSync(join(out, 'prompt.txt'), `${BILL_PROMPT}\nอัปโหลดวันที่ ${b.bill_date}`)
+    console.log(`bill ${b.id} (อัปโหลด ${b.bill_date}): -> ${out}`)
+  }
+  if (!bills.length) console.log('ไม่มีบิลที่รออ่าน')
+}
+
+function saveBill(id: number, file: string) {
+  if (!Number.isInteger(id)) throw new Error('bill id ต้องเป็นตัวเลข')
+  const j = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+  const date = String(j.bill_date)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) throw new Error(`bill_date ไม่ถูกต้อง: ${date}`)
+  if (typeof j.vendor !== 'string' || !j.vendor.trim()) throw new Error('ไม่มี vendor')
+  if (!Number.isInteger(j.total) || (j.total as number) < 0) throw new Error('total ต้องเป็นจำนวนเต็มบาท')
+  const sqlFile = `${file}.sql`
+  writeFileSync(sqlFile, billReadToSql(id, { billDate: date, vendor: j.vendor.trim(), total: j.total as number, hasReceipt: j.has_receipt !== false }))
+  wrangler(['d1', 'execute', 'souvenir-keeps', '--remote', '--file', sqlFile])
+  const [b] = query<{ vendor: string; total: number; status: string }>(`SELECT vendor, total, status FROM purchase_bills WHERE id = ${id}`)
+  console.log(`bill ${id}: ${b?.vendor} ${b?.total} บาท, สถานะ ${b?.status} (รอเจ้าของยืนยันในเว็บ)`)
+}
+
 function save(id: number, file: string) {
   if (!Number.isInteger(id)) throw new Error('report id ต้องเป็นตัวเลข')
   const parsed = parseAiReport(JSON.parse(readFileSync(file, 'utf8')))
@@ -48,4 +87,5 @@ function save(id: number, file: string) {
 const [cmd, a, b] = process.argv.slice(2)
 if (cmd === 'pending' && a) pending(a)
 else if (cmd === 'save' && a && b) save(Number(a), b)
-else console.log('ใช้: claude-read.ts pending <dir> | save <report id> <reply.json>')
+else if (cmd === 'save-bill' && a && b) saveBill(Number(a), b)
+else console.log('ใช้: claude-read.ts pending <dir> | save <report id> <reply.json> | save-bill <bill id> <reply.json>')
