@@ -49,7 +49,7 @@ export function geminiReader(apiKey: string, model: string): SalesReader {
         headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: prompt(input) }, ...input.photos.map((p) => ({ inline_data: { mime_type: p.contentType, data: base64(p.bytes) } }))] }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0 },
+          generationConfig: { responseMimeType: 'application/json', temperature: 0, thinkingConfig: { thinkingLevel: 'low' } },
         }),
       })
       if (!r.ok) throw new Error(`Gemini ${r.status}`)
@@ -80,6 +80,8 @@ export async function readReport(deps: { db: Db; images: R2Bucket; reader: Sales
   if (msgs.length === 0) return 'skipped'
 
   const attempts = report.parseAttempts + 1
+  // Count the try before calling the AI: a read cut off by the runtime never reaches the catch below
+  await db.update(dailyReports).set({ parseAttempts: attempts }).where(eq(dailyReports.id, reportId))
   try {
     const photos = await Promise.all(
       msgs.filter((m) => m.path).map(async (m) => {
