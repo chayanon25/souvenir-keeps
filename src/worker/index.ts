@@ -10,6 +10,10 @@ import { audit, body, CLOSED_ERROR, isBaht, isDate, isId, isMoney, monthClosed, 
 import { review } from './review'
 import { handleEvents, lineApi, verifySignature, type LineEvent } from './line'
 import { readerFor, retryReads } from './ai'
+import { backup, notifyOwner } from './cron'
+
+const CRON_MORNING_NOTICE = '0 1 * * *' // 08:00 Thai time, after the Mac's night read
+const CRON_WEEKLY_BACKUP = '0 20 * * 6' // Sunday 03:00 Thai time
 import { getDb } from './db/client'
 import { auditLog, categories, monthClosings, dailyReports, expenses, products, purchaseBills, rateSettings, saleLines, suppliers } from './db/schema'
 import { loadMonthInput } from './db/seed'
@@ -274,9 +278,17 @@ export const app = new Hono<AppEnv>()
 export type AppType = typeof app
 export default {
   fetch: app.fetch,
-  // Every 5 minutes: read days staff sent photos for, and retry failed reads
-  async scheduled(_event: ScheduledController, env: Env) {
-    const reader = readerFor(env)
-    if (reader) await retryReads({ db: getDb(env.DB), images: env.IMAGES, reader })
+  // Cron times are UTC (Thai time = UTC+7)
+  async scheduled(event: ScheduledController, env: Env) {
+    const db = getDb(env.DB)
+    if (event.cron === CRON_MORNING_NOTICE) {
+      if (env.LINE_CHANNEL_TOKEN) await notifyOwner(db, lineApi(env.LINE_CHANNEL_TOKEN))
+    } else if (event.cron === CRON_WEEKLY_BACKUP) {
+      await backup(env.DB, env.BACKUPS, new Date(event.scheduledTime))
+    } else {
+      // Every 5 minutes: read waiting days with Gemini, only when its key is set
+      const reader = readerFor(env)
+      if (reader) await retryReads({ db, images: env.IMAGES, reader })
+    }
   },
 } satisfies ExportedHandler<Env>
