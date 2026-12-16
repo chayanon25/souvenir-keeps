@@ -8,7 +8,7 @@ import { productsToSql } from '../src/worker/import/toSql'
 
 const file = process.argv[2]
 if (!file) throw new Error('ใช้: pnpm import:products <product_list.csv>')
-const products = parseProductsCsv(readFileSync(file, 'utf8').replace(/^﻿/, ''))
+const products = parseProductsCsv(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
 mkdirSync('data-private', { recursive: true })
 writeFileSync('data-private/products.sql', productsToSql(products))
 execFileSync('pnpm', ['exec', 'wrangler', 'd1', 'execute', 'souvenir-keeps', process.argv.includes('--local') ? '--local' : '--remote', '--file=data-private/products.sql', '--yes'], { stdio: 'inherit' })
