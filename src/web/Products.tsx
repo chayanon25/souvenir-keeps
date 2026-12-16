@@ -105,7 +105,7 @@ export function Products() {
               </figure>
             ))}
           </div>
-          <label>เพิ่มรูป<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => addPhoto(editing, e.currentTarget)} /></label>
+          <label className="upload">เพิ่มรูปสินค้า<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => addPhoto(editing, e.currentTarget)} /></label>
         </div>
       ) : (
         <div className="card">
