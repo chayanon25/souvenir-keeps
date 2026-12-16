@@ -44,15 +44,18 @@ export function geminiReader(apiKey: string, model: string): SalesReader {
   return {
     name: `gemini:${model}`,
     async read(input) {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt(input) }, ...input.photos.map((p) => ({ inline_data: { mime_type: p.contentType, data: base64(p.bytes) } }))] }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0, thinkingConfig: { thinkingLevel: 'low' } },
-        }),
+      const body = JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt(input) }, ...input.photos.map((p) => ({ inline_data: { mime_type: p.contentType, data: base64(p.bytes) } }))] }],
+        generationConfig: { responseMimeType: 'application/json', temperature: 0, thinkingConfig: { thinkingLevel: 'low' } },
       })
-      if (!r.ok) throw new Error(`Gemini ${r.status}`)
+      let r: Response
+      // 503 = model busy at Google, usually gone within seconds; retry twice before giving up to the cron
+      for (let i = 0; ; i++) {
+        r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey }, body })
+        if (r.status !== 503 || i === 2) break
+        await new Promise((ok) => setTimeout(ok, 3000 * (i + 1)))
+      }
+      if (!r.ok) throw new Error(`Gemini ${r.status} ${(await r.text()).slice(0, 200)}`)
       const out = (await r.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
       const text = out.candidates?.[0]?.content?.parts?.[0]?.text
       if (!text) throw new Error('Gemini returned no text')
