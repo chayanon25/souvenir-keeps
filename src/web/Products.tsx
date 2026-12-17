@@ -74,11 +74,12 @@ export function Products() {
           <h2>แก้ {editing.code}</h2>
           <form className="row" onSubmit={(e) => save(e, async (f) => {
             await call('PATCH', `/api/products/${editing.id}`, {
-              category: val(f, 'category').value, name: val(f, 'name').value, nameEn: val(f, 'nameEn').value, price: numOrNull(val(f, 'price').value), unitCost: numOrNull(val(f, 'unitCost').value),
+              code: val(f, 'code').value, category: val(f, 'category').value, name: val(f, 'name').value, nameEn: val(f, 'nameEn').value, price: numOrNull(val(f, 'price').value), unitCost: numOrNull(val(f, 'unitCost').value),
               supplier: val(f, 'supplier').value, aliases: val(f, 'aliases').value.split(','), note: val(f, 'note').value, active: val(f, 'active').checked,
             })
-            return `บันทึก ${editing.code} แล้ว`
+            return `บันทึก ${val(f, 'code').value.trim().toUpperCase()} แล้ว`
           })}>
+            <label>รหัส<input name="code" required pattern="[A-Za-z]{2}-[0-9]{3}" title="แบบ AB-001" defaultValue={editing.code} /></label>
             <label>หมวด<select name="category" defaultValue={editing.category}>
               {data.categories.map((c) => <option key={c.code} value={c.code}>{c.code} {c.name}</option>)}
             </select></label>
@@ -97,7 +98,7 @@ export function Products() {
             <button type="button" className="secondary" onClick={() => setEditing(null)}>ยกเลิก</button>
             <button type="button" className="danger" onClick={() => confirm(`ลบ ${editing.code} ${editing.name}? รูปสินค้าจะถูกลบด้วย ลบแล้วกู้คืนไม่ได้`) && act(async () => { await call('DELETE', `/api/products/${editing.id}`); setEditing(null) }, `ลบ ${editing.code} แล้ว`)}>ลบสินค้า</button>
           </form>
-          <p className="note">เปลี่ยนหมวดแล้วสินค้าจะได้รหัสใหม่ของหมวดนั้น รหัสเดิมเก็บไว้ในชื่อเล่น จึงไม่ถูกใช้ซ้ำ และใบจดเก่ายังอ่านตรง</p>
+          <p className="note">แก้รหัสเองได้ (2 ตัวอักษรหน้ารหัสคือหมวด) หรือเปลี่ยนหมวดให้ได้รหัสถัดไปของหมวดนั้น รหัสเดิมเก็บไว้ในชื่อเล่น จึงไม่ถูกใช้ซ้ำ และใบจดเก่ายังอ่านตรง</p>
           <h3>รูปสินค้า</h3>
           <div className="photos">
             {photosOf(editing.id).map((x) => (

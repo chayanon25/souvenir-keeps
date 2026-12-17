@@ -28,7 +28,9 @@ const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/
 type Db = ReturnType<typeof getDb>
 const categoryExists = async (db: Db, code: string) => (await db.$count(categories, eq(categories.code, code))) > 0
 // Codes a product moved away from live on as nicknames, so they count as used too
-const usedCodes = async (db: Db) => (await db.select({ code: products.code, aliases: products.aliases }).from(products)).flatMap((p) => [p.code, ...p.aliases])
+const usedCodes = async (db: Db, except?: number) =>
+  (await db.select({ id: products.id, code: products.code, aliases: products.aliases }).from(products)).filter((p) => p.id !== except).flatMap((p) => [p.code, ...p.aliases])
+const CODE_RE = /^[A-Z]{2}-\d{3}$/
 
 
 function monthsBetween(from: string, to: string): string[] {
@@ -356,17 +358,22 @@ export const app = new Hono<AppEnv>()
     const price = b.price === undefined ? old.price : b.price
     const unitCost = b.unitCost === undefined ? old.unitCost : b.unitCost
     const aliases = b.aliases === undefined ? old.aliases : b.aliases
-    const category = b.category === undefined ? old.category : b.category
+    // A code typed by hand wins over the category picker: its prefix is the category
+    const typed = typeof b.code === 'string' ? b.code.trim().toUpperCase() : old.code
+    const retyped = typed !== old.code
+    if (retyped && !CODE_RE.test(typed)) return c.json({ error: 'รหัสต้องเป็นแบบ AB-001' }, 400)
+    if (retyped && (await usedCodes(db, old.id)).includes(typed)) return c.json({ error: `รหัส ${typed} มีสินค้าอื่นใช้อยู่ หรือเคยใช้แล้ว` }, 409)
+    const category = retyped ? typed.slice(0, 2) : b.category === undefined ? old.category : b.category
     if (!name || !isMoney(price) || !isMoney(unitCost) || !Array.isArray(aliases) || !aliases.every((a) => typeof a === 'string') || (b.active !== undefined && typeof b.active !== 'boolean') || typeof category !== 'string' || !(await categoryExists(db, category)))
       return c.json({ error: 'ข้อมูลไม่ถูกต้อง' }, 400)
     const facts = { price: price as number | null, unitCost: unitCost as number | null, supplier: text(b.supplier, old.supplier) }
     const cleanAliases = (aliases as string[]).map((a) => a.trim()).filter(Boolean)
     // Moving category gives the next code there; the old code stays as a nickname so old paper still matches and it is never reused
-    const moved = category !== old.category
+    const code = retyped ? typed : category !== old.category ? nextCode(category, await usedCodes(db)) : old.code
+    const kept = cleanAliases.filter((a) => a !== code)
     const values = {
-      name, nameEn: text(b.nameEn, old.nameEn), ...facts, category,
-      code: moved ? nextCode(category, await usedCodes(db)) : old.code,
-      aliases: moved && !cleanAliases.includes(old.code) ? [...cleanAliases, old.code] : cleanAliases,
+      name, nameEn: text(b.nameEn, old.nameEn), ...facts, category, code,
+      aliases: code !== old.code && !kept.includes(old.code) ? [...kept, old.code] : kept,
       costStatus: facts.unitCost === null ? ('unknown' as const) : old.unitCost === facts.unitCost ? old.costStatus : ('confirmed' as const),
       completeness: completenessOf(facts), note: text(b.note, old.note), active: (b.active as boolean | undefined) ?? old.active,
     }
