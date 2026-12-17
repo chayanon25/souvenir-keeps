@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { baht, call } from './lib'
 import { Sea } from './Sea'
+import { Confirm, type Ask } from './Confirm'
 
 type DaySummary = { id: number; date: string; status: string; writtenTotal: number | null; lines: number; needsReview: number; photos: number }
 type Line = {
@@ -24,6 +25,7 @@ export function Review() {
   const [catalog, setCatalog] = useState<Product[]>([])
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [version, setVersion] = useState(0)
+  const [ask, setAsk] = useState<Ask | null>(null)
 
   useEffect(() => {
     fetch('/api/review').then(async (r) => r.ok && setDays(await r.json()))
@@ -110,11 +112,32 @@ export function Review() {
                         <label>จำนวน<input aria-label="จำนวน" type="number" min={1} step={1} defaultValue={l.qty} onBlur={(e) => Number(e.target.value) !== l.qty && save({ qty: Number(e.target.value) })} /></label>
                         <label>ราคา<input aria-label="ราคาต่อชิ้น" type="number" min={0} step={1} defaultValue={l.unitPrice} onBlur={(e) => Number(e.target.value) !== l.unitPrice && save({ unitPrice: Number(e.target.value) })} /></label>
                         <label>จ่าย<select aria-label="ช่องทางจ่าย" value={l.paymentMethod} onChange={(e) => save({ paymentMethod: e.target.value })}>{Object.entries(PAY).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+                        <button type="button" className="link" onClick={() => setAsk({ title: `ลบรายการ "${l.rawText}"?`, body: `${l.qty} x ${baht(l.unitPrice)} บาท จะไม่นับในยอดวันนี้`, yes: 'ลบรายการ', run: async () => { await call('DELETE', `/api/sale-lines/${l.id}`); setVersion((v) => v + 1) } })}>ลบ</button>
                       </div>
                     )
                   })}
                 </div>
               )}
+              <h3>เพิ่มรายการที่ขาด</h3>
+              <form className="row" onSubmit={(e) => {
+                e.preventDefault()
+                const f = e.currentTarget
+                const v = (n: string) => (f.elements.namedItem(n) as HTMLInputElement).value
+                act(async () => {
+                  await call('POST', `/api/review/${day.report.id}/lines`, { rawText: v('rawText'), product: v('product') ? Number(v('product')) : null, qty: Number(v('qty')), unitPrice: Number(v('unitPrice')), paymentMethod: v('pay') })
+                  f.reset()
+                }, 'เพิ่มรายการแล้ว')
+              }}>
+                <label>สินค้า<select name="product" defaultValue="">
+                  <option value="">เลือกรหัส...</option>
+                  {catalog.map((p) => <option key={p.id} value={p.id}>{p.code} {p.name}{p.price !== null ? ` (${p.price})` : ''}</option>)}
+                </select></label>
+                <label>ที่เขียนในสมุด<input name="rawText" placeholder="ไม่ใส่ก็ได้" /></label>
+                <label>จำนวน<input name="qty" type="number" inputMode="numeric" min={1} step={1} required defaultValue={1} style={{ width: '5rem' }} /></label>
+                <label>ราคา<input name="unitPrice" type="number" inputMode="numeric" min={0} step={1} required style={{ width: '6rem' }} /></label>
+                <label>จ่าย<select name="pay" defaultValue="cash">{Object.entries(PAY).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+                <button>เพิ่ม</button>
+              </form>
               <p className="note">* = ตัวเลือกที่ AI เสนอ · ไม่มีรหัสที่ตรง: เพิ่มสินค้าใหม่ในหน้าสินค้าก่อน แล้วกลับมาเลือก · ชื่อที่พนักงานเขียนจะถูกเก็บเป็นชื่อเล่นของรหัสที่เลือก</p>
 
               <table><tbody>
@@ -133,6 +156,7 @@ export function Review() {
           </div>
         </>
       )}
+      {ask && <Confirm ask={ask} onClose={() => setAsk(null)} />}
     </>
   )
 }

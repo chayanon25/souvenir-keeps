@@ -80,6 +80,39 @@ export const review = new Hono<AppEnv>()
     await audit(db, c.get('email'), 'sale_lines', line.id, 'update', line, row)
     return c.json(row)
   })
+  .post('/api/review/:id/lines', async (c) => {
+    const id = c.req.param('id')
+    if (!isId(id)) return c.json({ error: 'bad id' }, 400)
+    const db = getDb(c.env.DB)
+    const [report] = await db.select().from(dailyReports).where(eq(dailyReports.id, Number(id)))
+    if (!report) return c.json({ error: 'ไม่พบรายงาน' }, 404)
+    if (!(WAITING as readonly string[]).includes(report.status)) return c.json({ error: 'วันนี้ยืนยันแล้ว แก้ไม่ได้' }, 409)
+    const b = await body(c)
+    const paymentMethod = b.paymentMethod ?? 'cash'
+    const product = b.product ?? null
+    if (!Number.isInteger(b.qty) || (b.qty as number) < 1 || !isBaht(b.unitPrice) || !(PAYMENTS as readonly unknown[]).includes(paymentMethod)) return c.json({ error: 'จำนวน ราคา หรือช่องทางไม่ถูกต้อง' }, 400)
+    if (product !== null && (!Number.isInteger(product) || !(await db.select({ id: products.id }).from(products).where(eq(products.id, product as number))).length)) return c.json({ error: 'ไม่พบสินค้า' }, 400)
+    const qty = b.qty as number
+    const values = {
+      report: report.id, product: product as number | null, rawText: typeof b.rawText === 'string' && b.rawText.trim() ? b.rawText.trim() : 'เพิ่มโดยเจ้าของ',
+      qty, unitPrice: b.unitPrice, lineTotal: qty * b.unitPrice, paymentMethod: paymentMethod as (typeof PAYMENTS)[number], confidence: 100, resolvedBy: 'owner' as const, needsReview: product === null,
+    }
+    const [row] = await db.insert(saleLines).values(values).returning()
+    await audit(db, c.get('email'), 'sale_lines', row!.id, 'insert', null, row)
+    return c.json(row)
+  })
+  .delete('/api/sale-lines/:id', async (c) => {
+    const id = c.req.param('id')
+    if (!isId(id)) return c.json({ error: 'bad id' }, 400)
+    const db = getDb(c.env.DB)
+    const [line] = await db.select().from(saleLines).where(eq(saleLines.id, Number(id)))
+    if (!line) return c.json({ ok: true })
+    const [report] = await db.select().from(dailyReports).where(eq(dailyReports.id, line.report))
+    if (report!.status === 'confirmed' || report!.status === 'closed') return c.json({ error: 'วันนี้ยืนยันแล้ว แก้ไม่ได้' }, 409)
+    await db.delete(saleLines).where(eq(saleLines.id, line.id))
+    await audit(db, c.get('email'), 'sale_lines', line.id, 'delete', line, null)
+    return c.json({ ok: true })
+  })
   .post('/api/review/:id/confirm', async (c) => {
     const id = c.req.param('id')
     if (!isId(id)) return c.json({ error: 'bad id' }, 400)
@@ -129,14 +162,14 @@ export const review = new Hono<AppEnv>()
   .get('/api/reader', (c) => c.json({ reader: readerFor(c.env) ? 'gemini' : 'mac' }))
   // Approve a LINE sender as staff, take access away, or mark who is owner (owners get the morning notice)
   .patch('/api/staff/:lineUserId', async (c) => {
-    const { active, role } = await body(c)
-    if ((active !== undefined && typeof active !== 'boolean') || (role !== undefined && role !== 'staff' && role !== 'owner') || (active === undefined && role === undefined))
-      return c.json({ error: 'ต้องมี active (true/false) หรือ role (staff/owner)' }, 400)
+    const { active, role, name } = await body(c)
+    if ((active !== undefined && typeof active !== 'boolean') || (role !== undefined && role !== 'staff' && role !== 'owner') || (name !== undefined && (typeof name !== 'string' || !name.trim())) || (active === undefined && role === undefined && name === undefined))
+      return c.json({ error: 'ต้องมี active (true/false) role (staff/owner) หรือชื่อ' }, 400)
     const db = getDb(c.env.DB)
     const [old] = await db.select().from(staff).where(eq(staff.lineUserId, c.req.param('lineUserId')))
     if (!old) return c.json({ error: 'ไม่พบคนนี้' }, 404)
-    const set = { ...(active !== undefined && { active: active as boolean }), ...(role !== undefined && { role: role as 'staff' | 'owner' }) }
+    const set = { ...(active !== undefined && { active: active as boolean }), ...(role !== undefined && { role: role as 'staff' | 'owner' }), ...(typeof name === 'string' && { name: name.trim() }) }
     const [s] = await db.update(staff).set(set).where(eq(staff.id, old.id)).returning()
-    await audit(db, c.get('email'), 'staff', old.id, 'update', { active: old.active, role: old.role }, set)
+    await audit(db, c.get('email'), 'staff', old.id, 'update', { active: old.active, role: old.role, name: old.name }, set)
     return c.json(s)
   })

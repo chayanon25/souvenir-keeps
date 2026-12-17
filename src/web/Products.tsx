@@ -3,12 +3,14 @@ import { missingFields } from '@/domain/product'
 import { nextCode } from '@/domain/codes'
 import { baht, call, numOrNull, shrinkPhoto } from './lib'
 import { Icon, Sea, ShopTabs } from './Sea'
+import { Confirm, fail, type Ask } from './Confirm'
 
 type Product = {
   id: number; code: string; category: string; name: string; nameEn: string | null; aliases: string[]
   price: number | null; unitCost: number | null; supplier: string | null; active: boolean; note: string | null
 }
-type Data = { products: Product[]; categories: { code: string; name: string }[]; suppliers: { code: string; name: string }[]; photos: { id: number; productId: number }[] }
+type Data = { products: Product[]; categories: { code: string; name: string }[]; suppliers: Supplier[]; photos: { id: number; productId: number }[] }
+type Supplier = { code: string; name: string; type: 'wholesale' | 'self_made'; hasBill: boolean; note: string | null }
 type StockRow = { product: number; sold30: number; onHand: number | null }
 
 const MISSING_LABEL = { price: 'ราคา', unitCost: 'ทุน', supplier: 'แหล่งซื้อ' } as const
@@ -33,10 +35,6 @@ function PhotoPicker({ disabled, onPick }: { disabled?: boolean; onPick: (files:
     </span>
   )
 }
-/** A question for the confirm dialog; run does the work once the owner says yes. */
-type Ask = { title: string; body: string; yes: string; run: () => Promise<void> }
-
-const fail = (err: unknown) => (err instanceof Error ? err.message : String(err))
 const field = (f: HTMLFormElement, name: string) => f.elements.namedItem(name) as HTMLInputElement
 
 /** Product list: add with only category + name, fill the rest later, filter what is still missing. */
@@ -249,6 +247,7 @@ export function Products() {
       {ask && <Confirm ask={ask} onClose={() => setAsk(null)} />}
 
       <Categories data={data} onAsk={setAsk} onDone={(msg) => { setNotice(msg); setError(null); reload() }} onError={(err) => setError(fail(err))} />
+      <Suppliers data={data} onAsk={setAsk} onDone={(msg) => { setNotice(msg); setError(null); reload() }} onError={(err) => setError(fail(err))} />
     </>
   )
 }
@@ -338,7 +337,13 @@ function EditDialog({ product: p, data, photos, error, onClose, onDone, onError,
 }
 
 function Categories({ data, onDone, onError, onAsk }: { data: Data; onDone: (msg: string) => void; onError: (err: unknown) => void; onAsk: (a: Ask) => void }) {
+  const [renaming, setRenaming] = useState<string | null>(null)
   const act = async (job: () => Promise<unknown>, msg: string) => { try { await job(); onDone(msg) } catch (err) { onError(err) } }
+  const rename = (code: string) => (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const name = field(e.currentTarget, 'newName').value
+    act(async () => { await call('PATCH', `/api/categories/${code}`, { name }); setRenaming(null) }, `แก้ชื่อหมวด ${code} แล้ว`)
+  }
   const add = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const f = e.currentTarget
@@ -356,10 +361,16 @@ function Categories({ data, onDone, onError, onAsk }: { data: Data; onDone: (msg
             return (
               <tr key={c.code}>
                 <td className="num">{c.code}</td>
-                <td>{c.name}</td>
+                <td>{renaming === c.code ? (
+                  <form className="row inline-edit" onSubmit={rename(c.code)}>
+                    <input name="newName" required defaultValue={c.name} aria-label={`ชื่อใหม่ของหมวด ${c.code}`} autoFocus />
+                    <button>บันทึก</button>
+                    <button type="button" className="secondary" onClick={() => setRenaming(null)}>ยกเลิก</button>
+                  </form>
+                ) : c.name}</td>
                 <td className="r num">{used}</td>
                 <td className="r">
-                  <button className="link" onClick={() => { const name = prompt(`ชื่อใหม่ของหมวด ${c.code}`, c.name); if (name?.trim()) act(() => call('PATCH', `/api/categories/${c.code}`, { name }), `แก้ชื่อหมวด ${c.code} แล้ว`) }}>แก้ชื่อ</button>
+                  {renaming !== c.code && <button className="link" onClick={() => setRenaming(c.code)}>แก้ชื่อ</button>}
                   {used === 0 && <button className="link" onClick={() => onAsk({ title: `ลบหมวด ${c.code} ${c.name}?`, body: 'หมวดนี้ยังไม่มีสินค้า ลบแล้วเพิ่มใหม่ได้', yes: 'ลบหมวด', run: async () => { await call('DELETE', `/api/categories/${c.code}`); onDone(`ลบหมวด ${c.code} แล้ว`) } })}>ลบ</button>}
                 </td>
               </tr>
@@ -378,27 +389,74 @@ function Categories({ data, onDone, onError, onAsk }: { data: Data; onDone: (msg
   )
 }
 
-/** Confirm step for anything that cannot be undone; stays open with the error if the work fails. */
-function Confirm({ ask, onClose }: { ask: Ask; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  useEffect(() => { ref.current?.showModal() }, [])
-  const yes = async () => {
-    setBusy(true)
-    setError(null)
-    try { await ask.run(); ref.current?.close() } catch (err) { setError(fail(err)) } finally { setBusy(false) }
+const SUPPLIER_TYPE = { wholesale: 'ร้านส่ง', self_made: 'ทำเอง' } as const
+
+/** Where products come from: add, edit inline, delete only when no product uses it. */
+function Suppliers({ data, onDone, onError, onAsk }: { data: Data; onDone: (msg: string) => void; onError: (err: unknown) => void; onAsk: (a: Ask) => void }) {
+  const [editing, setEditing] = useState<string | null>(null)
+  const act = async (job: () => Promise<unknown>, msg: string) => { try { await job(); onDone(msg) } catch (err) { onError(err) } }
+  const read = (f: HTMLFormElement) => ({ name: field(f, 'supName').value, type: field(f, 'supType').value, hasBill: field(f, 'supBill').checked, note: field(f, 'supNote').value })
+  const add = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const f = e.currentTarget
+    const v = read(f)
+    act(async () => { await call('POST', '/api/suppliers', v); f.reset() }, `เพิ่มแหล่งซื้อ ${v.name.trim()} แล้ว`)
   }
+  const save = (code: string) => (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const v = read(e.currentTarget)
+    act(async () => { await call('PATCH', `/api/suppliers/${code}`, v); setEditing(null) }, `แก้แหล่งซื้อ ${v.name.trim()} แล้ว`)
+  }
+  const fields = (s?: Supplier) => (
+    <>
+      <label>ชื่อ<input name="supName" required defaultValue={s?.name} placeholder="เช่น ร้านส่งตลาดเก่า" /></label>
+      <label>ประเภท<select name="supType" defaultValue={s?.type ?? 'wholesale'}>
+        {Object.entries(SUPPLIER_TYPE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+      </select></label>
+      <label>หมายเหตุ<input name="supNote" defaultValue={s?.note ?? ''} /></label>
+      <label className="check"><input name="supBill" type="checkbox" defaultChecked={s?.hasBill ?? true} />มีบิล</label>
+    </>
+  )
   return (
-    <dialog ref={ref} className="confirm" onClose={onClose} aria-labelledby="confirm-title">
-      <div className="confirm-ico"><Icon name="trash" /></div>
-      <h2 id="confirm-title">{ask.title}</h2>
-      <p className="sub">{ask.body}</p>
-      {error && <p role="alert" className="alert">{error}</p>}
-      <div className="actions">
-        <button type="button" className="secondary" autoFocus onClick={() => ref.current?.close()}>{error ? 'ปิด' : 'ยกเลิก'}</button>
-        {!error && <button type="button" className="solid-danger" disabled={busy} onClick={yes}>{busy ? 'กำลังลบ...' : ask.yes}</button>}
-      </div>
-    </dialog>
+    <details className="card">
+      <summary><h2>แหล่งซื้อ ({data.suppliers.length})</h2></summary>
+      <div className="scroll"><table>
+        <thead><tr><th>ชื่อ</th><th>ประเภท</th><th>มีบิล</th><th>หมายเหตุ</th><th className="r">สินค้า</th><th /></tr></thead>
+        <tbody>
+          {data.suppliers.map((s) => {
+            const used = data.products.filter((p) => p.supplier === s.code).length
+            return editing === s.code ? (
+              <tr key={s.code}><td colSpan={6}>
+                <form className="row" onSubmit={save(s.code)}>
+                  {fields(s)}
+                  <div className="actions">
+                    <button>บันทึก</button>
+                    <button type="button" className="secondary" onClick={() => setEditing(null)}>ยกเลิก</button>
+                  </div>
+                </form>
+              </td></tr>
+            ) : (
+              <tr key={s.code}>
+                <td>{s.name}</td>
+                <td>{SUPPLIER_TYPE[s.type]}</td>
+                <td>{s.hasBill ? 'มี' : 'ไม่มี'}</td>
+                <td>{s.note ?? '-'}</td>
+                <td className="r num">{used}</td>
+                <td className="r">
+                  <button className="link" onClick={() => setEditing(s.code)}>แก้</button>
+                  {used === 0 && <button className="link" onClick={() => onAsk({ title: `ลบแหล่งซื้อ ${s.name}?`, body: 'ยังไม่มีสินค้าที่ใช้แหล่งซื้อนี้ ลบแล้วเพิ่มใหม่ได้', yes: 'ลบแหล่งซื้อ', run: async () => { await call('DELETE', `/api/suppliers/${s.code}`); onDone(`ลบแหล่งซื้อ ${s.name} แล้ว`) } })}>ลบ</button>}
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table></div>
+      <h3>เพิ่มแหล่งซื้อ</h3>
+      <form className="row" onSubmit={add}>
+        {fields()}
+        <button>เพิ่มแหล่งซื้อ</button>
+      </form>
+      <p className="note">ลบได้เฉพาะแหล่งซื้อที่ยังไม่มีสินค้าใช้ ชื่อแหล่งซื้อจะขึ้นเป็นตัวเลือกในช่อง "ร้านที่ซื้อ" ของบิลด้วย</p>
+    </details>
   )
 }

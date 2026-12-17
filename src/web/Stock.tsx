@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { call } from './lib'
 import { Sea, ShopTabs } from './Sea'
+import { Confirm, fail, type Ask } from './Confirm'
 
+type Count = { id: number; product: number; code: string; name: string; qty: number; date: string }
 type Row = { product: number; code: string; name: string; active: boolean; received: number; sold: number; sold30: number; lastCount: { date: string; qty: number } | null; onHand: number | null }
 
 /** Stock per code: received from confirmed bills, sold from confirmed days, on hand only after a count. */
@@ -11,9 +13,13 @@ export function Stock() {
   const [notice, setNotice] = useState<string | null>(null)
   const [sort, setSort] = useState<'code' | 'best' | 'slow'>('code')
   const [version, setVersion] = useState(0)
+  const [counts, setCounts] = useState<Count[]>([])
+  const [editId, setEditId] = useState<number | null>(null)
+  const [ask, setAsk] = useState<Ask | null>(null)
 
   useEffect(() => {
     fetch('/api/stock').then(async (r) => (r.ok ? setData(await r.json()) : setError('โหลดสต็อกไม่สำเร็จ')))
+    fetch('/api/stock/counts').then(async (r) => r.ok && setCounts(await r.json()))
   }, [version])
 
   if (!data) return error ? <p role="alert" className="alert">{error}</p> : <p className="sub">กำลังโหลด...</p>
@@ -39,6 +45,21 @@ export function Stock() {
       setVersion((v) => v + 1)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const saveCount = (id: number) => async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const f = e.currentTarget
+    const v = (n: string) => (f.elements.namedItem(n) as HTMLInputElement).value
+    setError(null)
+    try {
+      await call('PATCH', `/api/stock/counts/${id}`, { date: v('date'), qty: Number(v('qty')) })
+      setEditId(null)
+      setNotice('แก้การนับแล้ว')
+      setVersion((x) => x + 1)
+    } catch (err) {
+      setError(fail(err))
     }
   }
 
@@ -81,6 +102,38 @@ export function Stock() {
           · ของที่ไม่มีบิล เช่น สร้อยที่ทำเอง ให้ปรับด้วยการนับ{neverCounted > 0 && ` · ยังไม่เคยนับ ${neverCounted} รหัส`} · คงเหลือติดลบ = ขายเกินที่รับเข้า ควรนับใหม่
         </p>
       </div>
+
+      <details className="card">
+        <summary><h2>การนับที่บันทึกแล้ว ({counts.length})</h2></summary>
+        {counts.length === 0 ? <p className="sub">ยังไม่เคยนับ</p> : (
+          <div className="scroll"><table>
+            <thead><tr><th>วันที่นับ</th><th>รหัส</th><th>ชื่อ</th><th className="r">นับได้</th><th /></tr></thead>
+            <tbody>
+              {counts.map((x) => editId === x.id ? (
+                <tr key={x.id}><td colSpan={5}>
+                  <form className="row" onSubmit={saveCount(x.id)}>
+                    <span className="num">{x.code} {x.name}</span>
+                    <label>วันที่นับ<input name="date" type="date" required defaultValue={x.date} /></label>
+                    <label>นับได้<input name="qty" type="number" inputMode="numeric" min={0} step={1} required defaultValue={x.qty} style={{ width: '6rem' }} /></label>
+                    <button>บันทึก</button>
+                    <button type="button" className="secondary" onClick={() => setEditId(null)}>ยกเลิก</button>
+                  </form>
+                </td></tr>
+              ) : (
+                <tr key={x.id}>
+                  <td className="num">{x.date}</td><td className="num">{x.code}</td><td>{x.name}</td><td className="r num">{x.qty}</td>
+                  <td className="r">
+                    <button className="link" onClick={() => setEditId(x.id)}>แก้</button>
+                    <button className="link" onClick={() => setAsk({ title: `ลบการนับ ${x.code} วันที่ ${x.date}?`, body: 'คงเหลือจะคิดจากการนับครั้งก่อนหน้าแทน ลบแล้วกู้คืนไม่ได้', yes: 'ลบการนับ', run: async () => { await call('DELETE', `/api/stock/counts/${x.id}`); setNotice('ลบการนับแล้ว'); setVersion((v) => v + 1) } })}>ลบ</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        )}
+        <p className="note">แสดง 200 รายการล่าสุด</p>
+      </details>
+      {ask && <Confirm ask={ask} onClose={() => setAsk(null)} />}
     </>
   )
 }

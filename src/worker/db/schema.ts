@@ -192,6 +192,8 @@ export const expenses = sqliteTable('expenses', {
   month: text('month').notNull(),
   date: text('date'),
   category: text('category', { enum: ['rent', 'other'] }).notNull(),
+  /** What an 'other' expense was for (ไฟ, น้ำ, ถุง...); free text so new tags need no migration */
+  tag: text('tag'),
   amount: integer('amount').notNull(),
   note: text('note'),
 })
