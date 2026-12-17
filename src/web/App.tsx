@@ -77,7 +77,7 @@ function EntryForms({ month, onChange, version }: { month: string; onChange: () 
         <label className="check"><input name="receipt" type="checkbox" defaultChecked />มีบิล</label>
         <button>เพิ่ม</button>
       </form>
-      <label className="row">ส่งรูปบิล (Claude บน Mac อ่านให้ตอนกลางคืน)
+      <label className="upload">ส่งรูปบิล (Claude บน Mac อ่านให้ตอนกลางคืน)
         <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => {
           const file = e.currentTarget.files?.[0]
           const input = e.currentTarget
@@ -276,29 +276,31 @@ function Overview() {
   if (error) return <p role="alert" className="alert">{error}</p>
   if (!months) return <p className="sub">กำลังโหลด...</p>
   const max = Math.max(1, ...months.map((m) => Math.abs(m.profit)))
-  const total = months.reduce((s, m) => s + m.profit, 0)
-  const best = months.reduce<MonthSummary | null>((b, m) => (!b || m.profit > b.profit ? m : b), null)
+  // The running month is not over yet, so totals and "best month" only use finished months
+  const done = months.filter((m) => m.month < thisMonth())
+  const total = done.reduce((s, m) => s + m.profit, 0)
+  const best = done.reduce<MonthSummary | null>((b, m) => (!b || m.profit > b.profit ? m : b), null)
 
   return (
     <>
       <h2 className="section">ภาพรวมทุกเดือน</h2>
       <div className="grid">
-        <div className="card kpi"><p>กำไรรวม {months.length} เดือน</p><div className="big">{signed(total)}</div></div>
-        <div className="card kpi"><p>เดือนที่กำไรสูงสุด</p><div className="big">{best ? monthName(best.month) : '-'}</div><p>{best ? signed(best.profit) : ''}</p></div>
-        <div className="card kpi"><p>ยอดขายรวม</p><div className="big">{baht(months.reduce((s, m) => s + m.sales, 0))}</div></div>
+        <div className="card kpi"><p>{total < 0 ? 'ขาดทุนรวม' : 'กำไรรวม'} {done.length} เดือนที่จบแล้ว</p><div className="big">{done.length ? signed(total) : '-'}</div></div>
+        {done.length > 1 && <div className="card kpi"><p>{best && best.profit < 0 ? 'เดือนที่ขาดทุนน้อยสุด' : 'เดือนที่กำไรสูงสุด'}</p><div className="big">{best ? monthName(best.month) : '-'}</div><p>{best ? signed(best.profit) : ''}</p></div>}
+        <div className="card kpi"><p>ยอดขายเฉลี่ยต่อเดือน</p><div className="big">{done.length ? baht(Math.round(done.reduce((s, m) => s + m.sales, 0) / done.length)) : '-'}</div></div>
       </div>
       <div className="card">
         <h2>กำไร/ขาดทุนรายเดือน (บาท)</h2>
         <div className="bars">
           {months.map((m) => (
             <a key={m.month} className="bar" href={`#/month/${m.month}`} aria-label={`${monthName(m.month)} ${signed(m.profit)} บาท เปิดรายงาน`}>
-              <span>{monthName(m.month)}</span>
+              <span>{monthName(m.month)}{m.month === thisMonth() && '*'}</span>
               <i className={m.profit < 0 ? 'loss' : ''} style={{ width: `${(Math.abs(m.profit) / max) * 100}%` }} />
               <span className={`num ${m.profit < 0 ? 'neg' : ''}`}>{signed(m.profit)}</span>
             </a>
           ))}
         </div>
-        <p className="note">กดที่แท่งเพื่อดูรายงานของเดือนนั้น · สีส้ม = ขาดทุน · เดือนปัจจุบันยังไม่จบเดือน</p>
+        <p className="note">กดที่แท่งเพื่อดูรายงานของเดือนนั้น · สีส้ม = ขาดทุน · * = เดือนนี้ ยังไม่จบเดือน</p>
       </div>
     </>
   )

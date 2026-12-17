@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { businessDateFromReceived, missingDays } from '@/domain/dates'
 import type { MonthPnl } from '@/domain/pnl'
-import { baht, call, signed } from './lib'
+import { baht, call } from './lib'
 import { Icon, Sea } from './Sea'
 
 const dayLabel = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('th-TH', { weekday: 'short', day: 'numeric', month: 'short' })
@@ -16,6 +16,7 @@ export function Today({ children }: { children?: React.ReactNode }) {
   const [version, setVersion] = useState(0)
   const salesRef = useRef<HTMLInputElement>(null)
   const [waiting, setWaiting] = useState<{ date: string }[]>([])
+  const [allDays, setAllDays] = useState(false)
   const [drafts, setDrafts] = useState<{ total: number; vendor: string }[]>([])
 
   useEffect(() => {
@@ -47,7 +48,7 @@ export function Today({ children }: { children?: React.ReactNode }) {
   return (
     <>
       <Sea eyebrow={dayLabel(today)} title={!data ? 'วันนี้' : todo ? `วันนี้มี ${todo} เรื่องรอคุณ` : 'วันนี้ไม่มีอะไรค้าง'}
-        kpiLabel="กำไรเดือนนี้ ถึงวันนี้" kpi={data ? signed(data.profit) : undefined} loss={!!data && data.profit < 0} />
+        kpiLabel="ยอดขายเดือนนี้" kpi={data ? baht(data.sales) : undefined} />
 
       <div className="cols" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,420px),1fr))' }}>
         <form className="card todo" onSubmit={save}>
@@ -66,9 +67,11 @@ export function Today({ children }: { children?: React.ReactNode }) {
             <div><b>{missing.length ? `ยังไม่มียอด ${missing.length} วัน` : 'กรอกยอดขาย'}</b>
               {missing.length > 0 ? (
                 <div className="chips" style={{ marginTop: 6 }}>
-                  {missing.map((d) => (
+                  {/* newest first; closed days stay "missing" forever, so older ones hide behind a button */}
+                  {(allDays ? [...missing].reverse() : [...missing].reverse().slice(0, 7)).map((d) => (
                     <button key={d} type="button" className={`chip ${d === date ? 'on' : ''}`} onClick={() => { setDate(d); setMsg(null); salesRef.current?.focus() }}>{dayLabel(d)}</button>
                   ))}
+                  {missing.length > 7 && <button type="button" className="chip" onClick={() => setAllDays((a) => !a)}>{allDays ? 'ซ่อนวันเก่า' : `ดูอีก ${missing.length - 7} วัน`}</button>}
                 </div>
               ) : <span className="sub">{data ? 'ครบทุกวันถึงวันนี้แล้ว' : ''}</span>}
             </div><span /></div>
@@ -77,7 +80,7 @@ export function Today({ children }: { children?: React.ReactNode }) {
             <label className="grow">ยอดขาย (บาท)<input ref={salesRef} className="big-input" type="number" inputMode="numeric" min={0} step={1} required placeholder={saved ? `เดิม ${baht(saved.sales)}` : '0'} /></label>
             <button>บันทึก</button>
           </div>
-          {saved && !msg && <p className="note">วันนี้มียอดแล้ว {baht(saved.sales)} บาท กรอกใหม่ = แก้ยอด</p>}
+          {saved && !msg && <p className="note">{dayLabel(date)} มียอดแล้ว {baht(saved.sales)} บาท กรอกใหม่ = แก้ยอด</p>}
           {msg && <p role={msg.ok ? 'status' : 'alert'} className={msg.ok ? 'ok' : 'alert'}>{msg.text}</p>}
           <p className="note">กดวันเพื่อกรอกยอด วันที่ร้านปิดปล่อยว่างได้ ไม่คิดค่าจ้าง</p>
         </form>
@@ -87,10 +90,12 @@ export function Today({ children }: { children?: React.ReactNode }) {
             <h2>เดือนนี้</h2>
             <div className="facts">
               <div><span className="sub">ยอดขาย</span><strong>{baht(data.sales)}</strong></div>
+              <div><span className="sub">ขายเฉลี่ยต่อวันที่เปิด</span><strong>{data.daily.openDays ? baht(Math.round(data.sales / data.daily.openDays)) : '-'}</strong></div>
+              <div><span className="sub">{data.profit < 0 ? 'ขายอีกเท่านี้ถึงคุ้มทุน' : 'กำไรตอนนี้'}</span><strong className={data.profit < 0 ? 'neg' : 'pos'}>{baht(Math.abs(data.profit))}</strong></div>
               <div><span className="sub">เปิดร้าน</span><strong>{data.daily.openDays} วัน</strong></div>
               <div><span className="sub">ขายไม่ถึงค่าจ้าง</span><strong className={data.daily.negativeDays ? 'neg' : ''}>{data.daily.negativeDays} วัน</strong></div>
             </div>
-            <p className="note">กำไรหักค่าเช่าเต็มเดือนแล้ว · <a href={`#/month/${month}`}>ดูรายงานเดือน</a></p>
+            <p className="note">คุ้มทุน = หักค่าเช่าทั้งเดือน ค่าจ้างวันที่เปิด และค่าซื้อของในเดือนนี้แล้ว (ยังไม่รวมค่าจ้างวันที่เหลือ) · <a href={`#/month/${month}`}>ดูรายงานเดือน</a></p>
           </div>
         )}
       </div>
