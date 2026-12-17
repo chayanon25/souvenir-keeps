@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { missingFields } from '@/domain/product'
 import { nextCode } from '@/domain/codes'
 import { baht, call, numOrNull, shrinkPhoto } from './lib'
@@ -17,6 +18,7 @@ const MISSING_LABEL = { price: 'ราคา', unitCost: 'ทุน', supplier: 
 const STATUS = { all: 'ทุกสถานะ', nophoto: 'ยังไม่มีรูป', incomplete: 'ข้อมูลยังไม่ครบ', inactive: 'เลิกขายแล้ว' } as const
 type Status = keyof typeof STATUS
 const IMG = 'image/jpeg,image/png,image/webp'
+
 
 /** Shrink then upload one photo to a product; throws the API's message on failure. */
 async function uploadPhoto(productId: number, file: File) {
@@ -126,10 +128,7 @@ export function Products() {
           <label><span>ชื่อ <span className="req" aria-hidden="true">*</span></span><input name="name" required /></label>
           <label><span>ราคาขาย <span className="req" aria-hidden="true">*</span></span><input name="price" type="number" inputMode="numeric" min={0} step={1} required /></label>
           <label>ทุนต่อชิ้น<input name="unitCost" type="number" inputMode="numeric" min={0} step={1} /></label>
-          <label>แหล่งซื้อ<select name="supplier" defaultValue="">
-            <option value="">ยังไม่รู้</option>
-            {data.suppliers.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}
-          </select></label>
+          <label>แหล่งซื้อ<SupplierSelect suppliers={data.suppliers} defaultValue="" onCreated={reload} /></label>
           <div className="wide photo-field">
             <span>รูปสินค้า</span>
             <PhotoPicker disabled={adding} onPick={(files) => setNewPhotos([...newPhotos, ...files])} />
@@ -303,10 +302,7 @@ function EditDialog({ product: p, data, photos, error, onClose, onDone, onError,
         <label>ชื่ออังกฤษ<input name="nameEn" defaultValue={p.nameEn ?? ''} /></label>
         <label><span>ราคาขาย <span className="req" aria-hidden="true">*</span></span><input name="price" type="number" inputMode="numeric" min={0} step={1} required defaultValue={p.price ?? ''} /></label>
         <label>ทุนต่อชิ้น<input name="unitCost" type="number" inputMode="numeric" min={0} step={1} defaultValue={p.unitCost ?? ''} /></label>
-        <label>แหล่งซื้อ<select name="supplier" defaultValue={p.supplier ?? ''}>
-          <option value="">ยังไม่รู้</option>
-          {data.suppliers.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}
-        </select></label>
+        <label>แหล่งซื้อ<SupplierSelect suppliers={data.suppliers} defaultValue={p.supplier ?? ''} onCreated={() => onDone('เพิ่มแหล่งซื้อแล้ว', false)} /></label>
         <label className="wide">ชื่อที่พนักงานเขียนในใบจด<input name="aliases" placeholder="เช่น สร้อยเชือก, rope" defaultValue={p.aliases.join(', ')} /><span className="hint">ใส่ได้หลายชื่อ คั่นด้วย , ให้ระบบอ่านใบจดแล้วรู้ว่าเป็นสินค้านี้ แม้พนักงานไม่ได้เขียนรหัส</span></label>
         <label>หมายเหตุ<input name="note" defaultValue={p.note ?? ''} /></label>
         <label className="check"><input name="active" type="checkbox" defaultChecked={p.active} />ยังขายอยู่</label>
@@ -418,7 +414,7 @@ function Suppliers({ data, onDone, onError, onAsk }: { data: Data; onDone: (msg:
     </>
   )
   return (
-    <details className="card">
+    <details className="card" id="suppliers">
       <summary><h2>แหล่งซื้อ ({data.suppliers.length})</h2></summary>
       <div className="scroll"><table>
         <thead><tr><th>ชื่อ</th><th>ประเภท</th><th>มีบิล</th><th>หมายเหตุ</th><th className="r">สินค้า</th><th /></tr></thead>
@@ -458,5 +454,78 @@ function Suppliers({ data, onDone, onError, onAsk }: { data: Data; onDone: (msg:
       </form>
       <p className="note">ลบได้เฉพาะแหล่งซื้อที่ยังไม่มีสินค้าใช้ ชื่อแหล่งซื้อจะขึ้นเป็นตัวเลือกในช่อง "ร้านที่ซื้อ" ของบิลด้วย</p>
     </details>
+  )
+}
+
+/** Supplier picker: custom list (styled, unlike a native select) whose last row adds a new supplier and selects it. */
+function SupplierSelect({ suppliers, defaultValue, onCreated }: { suppliers: Supplier[]; defaultValue: string; onCreated: () => void }) {
+  const [value, setValue] = useState(defaultValue)
+  const [open, setOpen] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const box = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const out = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false) } }
+    window.addEventListener('mousedown', out)
+    window.addEventListener('keydown', esc, true)
+    return () => { window.removeEventListener('mousedown', out); window.removeEventListener('keydown', esc, true) }
+  }, [open])
+  const choose = (code: string) => { setValue(code); setOpen(false) }
+  const current = suppliers.find((s) => s.code === value)
+  return (
+    <span className="picklist" ref={box}>
+      <input type="hidden" name="supplier" value={value} />
+      <button type="button" className="picklist-btn" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className={current ? '' : 'muted-text'}>{current?.name ?? 'ยังไม่รู้'}</span><Icon name="down" />
+      </button>
+      {open && (
+        <span className="picklist-menu" role="listbox">
+          <button type="button" role="option" aria-selected={value === ''} onClick={() => choose('')}>ยังไม่รู้</button>
+          {suppliers.map((s) => (
+            <button type="button" role="option" key={s.code} aria-selected={value === s.code} onClick={() => choose(s.code)}>
+              <span>{s.name}</span><span className="picklist-sub">{SUPPLIER_TYPE[s.type]}{s.hasBill ? '' : ' · ไม่มีบิล'}</span>
+            </button>
+          ))}
+          <button type="button" className="picklist-add" onClick={() => { setOpen(false); setAdding(true) }}>+ เพิ่มแหล่งซื้อใหม่</button>
+        </span>
+      )}
+      {adding && createPortal(<NewSupplier onClose={() => setAdding(false)} onSaved={(code) => { setValue(code); onCreated() }} />, document.body)}
+    </span>
+  )
+}
+
+function NewSupplier({ onClose, onSaved }: { onClose: () => void; onSaved: (code: string) => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => { ref.current?.showModal() }, [])
+  const save = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const f = e.currentTarget
+    setBusy(true)
+    setError(null)
+    try {
+      const row = await call<{ code: string }>('POST', '/api/suppliers', { name: field(f, 'supName').value, type: field(f, 'supType').value, hasBill: field(f, 'supBill').checked, note: field(f, 'supNote').value })
+      onSaved(row.code)
+      ref.current?.close()
+    } catch (err) { setError(fail(err)) } finally { setBusy(false) }
+  }
+  return (
+    <dialog ref={ref} className="edit narrow" onClose={onClose} aria-labelledby="newsup-title">
+      <div className="row-head"><h2 id="newsup-title">เพิ่มแหล่งซื้อ</h2><button type="button" className="link" onClick={() => ref.current?.close()}>ปิด</button></div>
+      <form className="row" onSubmit={save}>
+        <label className="wide"><span>ชื่อร้าน <span className="req" aria-hidden="true">*</span></span><input name="supName" required autoFocus placeholder="เช่น ร้านส่งตลาดเก่า" /></label>
+        <label>ประเภท<select name="supType" defaultValue="wholesale">{Object.entries(SUPPLIER_TYPE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        <label className="check"><input name="supBill" type="checkbox" defaultChecked />มีบิล</label>
+        <label className="wide">หมายเหตุ<input name="supNote" /></label>
+        {error && <p role="alert" className="alert wide">{error}</p>}
+        <div className="actions wide">
+          <button disabled={busy}>{busy ? 'กำลังบันทึก...' : 'เพิ่มแหล่งซื้อ'}</button>
+          <button type="button" className="secondary" onClick={() => ref.current?.close()}>ยกเลิก</button>
+        </div>
+      </form>
+    </dialog>
   )
 }
