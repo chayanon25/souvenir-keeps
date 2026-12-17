@@ -275,3 +275,13 @@ form.row .photo-field{flex:1 1 100%;margin-top:0}
 .preview{position:relative;width:72px;height:72px}
 .preview img{width:100%;height:100%;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
 .preview .icon{position:absolute;top:-8px;right:-8px;min-height:28px;min-width:28px;padding:0;border-radius:50%}
+
+/* Same layout as form.row for a field row inside a bigger form (stock count date + save) */
+div.row{display:flex;flex-wrap:wrap;gap:.75rem;align-items:end;margin-top:16px}
+div.row>label{display:grid;gap:.25rem;font-size:.85rem}
+
+/* Inline edit in a table cell (rename category, staff name): one compact line */
+form.row.inline-edit{margin:0;gap:8px;align-items:center;flex-wrap:nowrap}
+form.row.inline-edit input{min-width:8rem}
+.line>button.link{grid-column:1/-1;justify-self:end;margin:0}
+td button.link+button.link{margin-left:12px}

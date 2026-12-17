@@ -8,6 +8,7 @@ import { Settings } from './Settings'
 import { Today } from './Today'
 import { Review } from './Review'
 import { Icon, Sea } from './Sea'
+import { Confirm, type Ask } from './Confirm'
 
 
 function thisMonth() {
@@ -15,7 +16,9 @@ function thisMonth() {
 }
 
 
-type Entries = { bills: { id: number; date: string; vendor: string; total: number; hasReceipt: boolean; status: string; imageIds: number[]; lines: { id: number; rawText: string; product: number | null; qty: number; unitCost: number }[] }[]; expenses: { id: number; date: string; amount: number; note: string | null }[] }
+type Entries = { bills: { id: number; date: string; vendor: string; total: number; hasReceipt: boolean; status: string; imageIds: number[]; lines: { id: number; rawText: string; product: number | null; qty: number; unitCost: number }[] }[]; expenses: { id: number; date: string; amount: number; note: string | null; tag: string | null }[] }
+
+const EXPENSE_TAGS = ['ไฟ', 'น้ำ', 'ถุง/บรรจุภัณฑ์', 'ขนส่ง', 'อื่นๆ']
 
 const dayOf = (d: string) => Number(d.slice(8))
 const shiftMonth = (m: string, n: number) => { const d = new Date(`${m}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7) }
@@ -26,6 +29,9 @@ function EntryForms({ month, onChange, version }: { month: string; onChange: () 
   const [error, setError] = useState<string | null>(null)
   const [codes, setCodes] = useState<{ id: number; code: string; name: string }[]>([])
   const [extra, setExtra] = useState<Record<number, number>>({})
+  const [vendors, setVendors] = useState<string[]>([])
+  const [editExp, setEditExp] = useState<number | null>(null)
+  const [ask, setAsk] = useState<Ask | null>(null)
   const today = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
   const defaultDate = today.startsWith(month) ? today : `${month}-01`
 
@@ -33,7 +39,12 @@ function EntryForms({ month, onChange, version }: { month: string; onChange: () 
     fetch(`/api/months/${month}/entries`).then(async (r) => r.ok && setEntries(await r.json()))
   }, [month, version])
   useEffect(() => {
-    fetch('/api/products').then(async (r) => r.ok && setCodes((await r.json() as { products: { id: number; code: string; name: string; active: boolean }[] }).products.filter((p) => p.active)))
+    fetch('/api/products').then(async (r) => {
+      if (!r.ok) return
+      const d = (await r.json()) as { products: { id: number; code: string; name: string; active: boolean }[]; suppliers: { name: string }[] }
+      setCodes(d.products.filter((p) => p.active))
+      setVendors(d.suppliers.map((x) => x.name))
+    })
   }, [])
   // Bill lines from the form: rows with no qty are skipped
   const linesOf = (f: HTMLFormElement, n: number) => Array.from({ length: n }, (_, i) => {
@@ -54,7 +65,13 @@ function EntryForms({ month, onChange, version }: { month: string; onChange: () 
     }
   }
   const field = (e: React.FormEvent<HTMLFormElement>, name: string) => (e.currentTarget.elements.namedItem(name) as HTMLInputElement)
-  const remove = (what: string, path: string) => run(async () => { if (confirm(`ลบ${what}นี้?`)) await call('DELETE', path) })
+  const remove = (what: string, path: string) => () => setAsk({ title: `ลบ${what}นี้?`, body: 'ลบแล้วกู้คืนไม่ได้', yes: `ลบ${what}`, run: async () => { await call('DELETE', path); onChange() } })
+  const tagSelect = (value?: string | null) => (
+    <label>หมวด<select name="tag" defaultValue={value ?? ''}>
+      <option value="">-</option>
+      {EXPENSE_TAGS.map((t) => <option key={t} value={t}>{t}</option>)}
+    </select></label>
+  )
 
   return (
     <div className="card">
@@ -72,7 +89,8 @@ function EntryForms({ month, onChange, version }: { month: string; onChange: () 
       <h3>บิลซื้อสินค้า</h3>
       <form className="row" onSubmit={(e) => { const f = e; return run(() => call('POST', '/api/bills', { date: field(f, 'date').value, vendor: field(f, 'vendor').value, total: Number(field(f, 'total').value), hasReceipt: field(f, 'receipt').checked }))(e) }}>
         <label>วันที่<input name="date" type="date" required defaultValue={defaultDate} /></label>
-        <label>ร้านที่ซื้อ<input name="vendor" required /></label>
+        <label>ร้านที่ซื้อ<input name="vendor" required list="vendor-list" /></label>
+        <datalist id="vendor-list">{vendors.map((v) => <option key={v} value={v} />)}</datalist>
         <label>ยอดเงิน (บาท)<input name="total" type="number" inputMode="numeric" min={0} step={1} required /></label>
         <label className="check"><input name="receipt" type="checkbox" defaultChecked />มีบิล</label>
         <button>เพิ่ม</button>
@@ -98,7 +116,7 @@ function EntryForms({ month, onChange, version }: { month: string; onChange: () 
                 <strong>ร่าง ยังไม่นับ</strong>
                 {b.imageIds.map((i) => <a key={i} href={`/api/images/${i}`} target="_blank" rel="noreferrer">ดูรูป</a>)}
                 <label>วันที่<input name="date" type="date" required defaultValue={b.date} /></label>
-                <label>ร้านที่ซื้อ<input name="vendor" required defaultValue={b.vendor === '(รออ่าน)' ? '' : b.vendor} placeholder="รอ Claude อ่าน" /></label>
+                <label>ร้านที่ซื้อ<input name="vendor" required defaultValue={b.vendor === '(รออ่าน)' ? '' : b.vendor} placeholder="รอ Claude อ่าน" list="vendor-list" /></label>
                 <label>ยอดเงิน (บาท)<input name="total" type="number" inputMode="numeric" min={0} step={1} required defaultValue={b.vendor === '(รออ่าน)' ? '' : b.total} /></label>
                 <label className="check"><input name="receipt" type="checkbox" defaultChecked={b.hasReceipt} />มีบิล</label>
                 <div className="scroll" style={{ flexBasis: '100%' }}><table>
@@ -120,32 +138,45 @@ function EntryForms({ month, onChange, version }: { month: string; onChange: () 
                 <p className="note">ลบจำนวนออก = ไม่เอาบรรทัดนั้น · รายการรวม {baht(b.lines.reduce((t, l) => t + l.qty * l.unitCost, 0))} บาท (ตามที่ Claude อ่าน) · ทุนจะเติมให้สินค้าที่ยังไม่มีทุน</p></div>
                 <button type="button" className="secondary" onClick={() => setExtra((x) => ({ ...x, [b.id]: (x[b.id] ?? 0) + 1 }))}>เพิ่มบรรทัด</button>
                 <button>ยืนยัน</button>
-                <button type="button" className="link" onClick={() => remove('บิล', `/api/bills/${b.id}`)()}>ลบ</button>
+                <button type="button" className="link" onClick={remove('บิล', `/api/bills/${b.id}`)}>ลบ</button>
               </form>
             </td></tr>
           ) : (
             <tr key={b.id}><td>{dayOf(b.date)}</td><td>{b.vendor}{!b.hasReceipt && ' (ไม่มีบิล)'}{b.imageIds.map((i) => <a key={i} href={`/api/images/${i}`} target="_blank" rel="noreferrer"> รูป</a>)}</td><td className="r num">{baht(b.total)}</td>
-              <td className="r"><button className="link" onClick={() => remove('บิล', `/api/bills/${b.id}`)()}>ลบ</button></td></tr>
+              <td className="r"><button className="link" onClick={remove('บิล', `/api/bills/${b.id}`)}>ลบ</button></td></tr>
           ))}
         </tbody></table></div>
       )}
 
       <h3>ค่าใช้จ่ายอื่น</h3>
-      <form className="row" onSubmit={(e) => { const f = e; return run(() => call('POST', '/api/expenses', { date: field(f, 'date').value, amount: Number(field(f, 'amount').value), note: field(f, 'note').value }))(e) }}>
+      <form className="row" onSubmit={(e) => { const f = e; return run(() => call('POST', '/api/expenses', { date: field(f, 'date').value, amount: Number(field(f, 'amount').value), note: field(f, 'note').value, tag: field(f, 'tag').value }))(e) }}>
         <label>วันที่<input name="date" type="date" required defaultValue={defaultDate} /></label>
         <label>ยอดเงิน (บาท)<input name="amount" type="number" inputMode="numeric" min={0} step={1} required /></label>
+        {tagSelect()}
         <label>รายการ<input name="note" /></label>
         <button>เพิ่ม</button>
       </form>
       {entries && entries.expenses.length > 0 && (
         <div className="scroll"><table><tbody>
-          {entries.expenses.map((x) => (
-            <tr key={x.id}><td>{x.date ? dayOf(x.date) : '-'}</td><td>{x.note ?? '-'}</td><td className="r num">{baht(x.amount)}</td>
-              <td className="r"><button className="link" onClick={() => remove('รายการ', `/api/expenses/${x.id}`)()}>ลบ</button></td></tr>
+          {entries.expenses.map((x) => editExp === x.id ? (
+            <tr key={x.id}><td colSpan={5}>
+              <form className="row" onSubmit={(e) => { const f = e; return run(async () => { await call('PATCH', `/api/expenses/${x.id}`, { date: field(f, 'date').value, amount: Number(field(f, 'amount').value), note: field(f, 'note').value, tag: field(f, 'tag').value }); setEditExp(null) })(e) }}>
+                <label>วันที่<input name="date" type="date" required defaultValue={x.date} /></label>
+                <label>ยอดเงิน (บาท)<input name="amount" type="number" inputMode="numeric" min={0} step={1} required defaultValue={x.amount} /></label>
+                {tagSelect(x.tag)}
+                <label>รายการ<input name="note" defaultValue={x.note ?? ''} /></label>
+                <button>บันทึก</button>
+                <button type="button" className="secondary" onClick={() => setEditExp(null)}>ยกเลิก</button>
+              </form>
+            </td></tr>
+          ) : (
+            <tr key={x.id}><td>{x.date ? dayOf(x.date) : '-'}</td><td>{x.tag ?? '-'}</td><td>{x.note ?? '-'}</td><td className="r num">{baht(x.amount)}</td>
+              <td className="r"><button className="link" onClick={() => setEditExp(x.id)}>แก้</button><button className="link" onClick={remove('รายการ', `/api/expenses/${x.id}`)}>ลบ</button></td></tr>
           ))}
         </tbody></table></div>
       )}
       <p className="note">ค่าเช่าและค่าจ้างคิดให้อัตโนมัติ ไม่ต้องกรอก</p>
+      {ask && <Confirm ask={ask} onClose={() => setAsk(null)} />}
     </div>
   )
 }
@@ -162,8 +193,8 @@ async function exportCsv(data: MonthPnl, summary: [string, number, boolean?][]) 
     ['วันที่บิล', 'ร้านที่ซื้อ', 'ยอดเงิน', 'มีบิล'],
     ...e.bills.filter((b) => b.status !== 'draft').map((b) => [b.date, b.vendor, b.total, b.hasReceipt ? 'มี' : 'ไม่มี']),
     [],
-    ['วันที่', 'ค่าใช้จ่ายอื่น', 'ยอดเงิน'],
-    ...e.expenses.map((x) => [x.date, x.note, x.amount]),
+    ['วันที่', 'หมวด', 'ค่าใช้จ่ายอื่น', 'ยอดเงิน'],
+    ...e.expenses.map((x) => [x.date, x.tag, x.note, x.amount]),
   ]
   download(`souvenir-keeps-${data.month}.csv`, toCsv(rows))
 }
