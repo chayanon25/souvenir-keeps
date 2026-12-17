@@ -285,3 +285,21 @@ form.row.inline-edit{margin:0;gap:8px;align-items:center;flex-wrap:nowrap}
 form.row.inline-edit input{min-width:8rem}
 .line>button.link{grid-column:1/-1;justify-self:end;margin:0}
 td button.link+button.link{margin-left:12px}
+
+#suppliers{scroll-margin-top:16px}
+dialog.edit.narrow{width:min(460px,calc(100vw - 24px))}
+dialog .wide,form.row .wide{flex:1 1 100%}
+
+/* Custom dropdown (supplier picker) */
+.picklist{position:relative;display:block;min-width:12rem}
+.picklist-btn,form.row .picklist-btn{width:100%;min-height:44px;padding:0 12px 0 14px;display:flex;justify-content:space-between;align-items:center;gap:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;font-weight:400;cursor:pointer}
+.picklist-btn:hover{border-color:var(--tealtx)}
+.picklist-btn[aria-expanded=true]{border-color:var(--tealtx);box-shadow:0 0 0 3px color-mix(in srgb,var(--teal) 18%,transparent)}
+.picklist-btn svg.i{width:16px;height:16px;color:var(--mute)}
+.muted-text{color:var(--mute)}
+.picklist-menu{position:absolute;z-index:30;left:0;top:calc(100% + 6px);min-width:100%;width:max-content;max-width:min(22rem,90vw);max-height:18rem;overflow:auto;display:flex;flex-direction:column;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:0 12px 28px rgba(6,27,39,.16)}
+.picklist-menu button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;min-height:40px;padding:8px 10px;border:0;border-radius:8px;background:none;color:var(--ink);font:inherit;font-weight:400;text-align:left;cursor:pointer}
+.picklist-menu button:hover{background:var(--foam)}
+.picklist-menu button[aria-selected=true]{background:var(--foam);font-weight:600;color:var(--tealtx)}
+.picklist-sub{font-size:12px;color:var(--mute);font-weight:400}
+.picklist-menu .picklist-add{margin-top:4px;border-top:1px solid var(--line);border-radius:0 0 8px 8px;color:var(--tealtx);font-weight:600;flex-direction:row}
